@@ -1,28 +1,9 @@
 name: version
 
-# Reusable changelog roll-up for repositories that keep a Keep a Changelog
-# CHANGELOG.md and semantic versions. Run it on the integration branch (develop)
-# after CI passes and before `promote`. It works out the next version from the
-# entries under `## [Unreleased]`, moves them into a dated `## [X.Y.Z]` section
-# and opens a pull request with that into the branch. Merging the pull request
-# is the decision to release; the next run then has nothing to roll, and
-# `promote` opens the promotion pull request with the changelog that `release`
-# tags on the merge.
-#
-# The version is the latest release bumped by the highest level its entries ask
-# for: an entry that starts with BREAKING or a `### Breaking` heading is a major
-# bump, a `### Added` heading a minor one, anything else a patch. On 0.x a major bump
-# is a minor one. A version section that is neither tagged nor on the base
-# branch is pending: later entries fold into it and its version is worked out
-# again, never downwards, so a hand-edited heading stands. Files named in
-# `version-files` get the same version in the same commit.
-#
-# The pull request comes from `chore/roll-changelog`, a branch this workflow
-# owns: every run rebuilds it as the branch head plus one roll-up commit, and
-# deletes it once there is nothing left to roll. The commit is made through the
-# API, so GitHub signs it. Give the workflow a GitHub App (`app-client-id` and
-# `app-private-key`) to open the pull request as the app, so that its checks run
-# on their own; with GITHUB_TOKEN GitHub holds them until someone approves the run.
+# Reusable changelog roll-up: works out the next version from `## [Unreleased]`, rolls it
+# into a dated section (and into the `version-files`) and opens a pull request from the
+# workflow-owned `chore/roll-changelog` branch into the integration branch. Bump rules,
+# pending sections and the app token: README ("version", "Release app"), ADR-001..003.
 
 on:
   workflow_call:
