@@ -88,6 +88,7 @@ jobs:
       # branch: develop      # the roll-up pull request's base
       # base: main           # promotion target
       # changelog: CHANGELOG.md
+      # version-files: pyproject.toml package.json   # set to the rolled version in the same commit
       # tag-prefix: v
       # runs-on: '["self-hosted","linux"]'
     secrets:
@@ -107,7 +108,7 @@ jobs:
       app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ```
 
-Inputs: `ref`, `branch`, `base`, `changelog`, `tag-prefix`, `bump`, `dry-run`, `runs-on`, `app-client-id`; secret `app-private-key`. Outputs: `version`, `sha` (`ref`, the commit the run looked at), `pull-request` (the number of the roll-up pull request the run opened or updated, empty when there was nothing to roll) and `promote` (`'true'` when nothing is left to roll, the top version section is rolled but not yet released, and `ref` is still the head of `develop`). Run `promote` only when `promote` is `'true'`. While a roll-up pull request is open it would promote a `develop` whose `[Unreleased]` is not rolled yet, and the `release` check on the promotion pull request would fail; for a commit `develop` has moved past, the run for the newer commit decides.
+Inputs: `ref`, `branch`, `base`, `changelog`, `version-files`, `tag-prefix`, `bump`, `dry-run`, `runs-on`, `app-client-id`; secret `app-private-key`. Outputs: `version`, `sha` (`ref`, the commit the run looked at), `pull-request` (the number of the roll-up pull request the run opened or updated, empty when there was nothing to roll) and `promote` (`'true'` when nothing is left to roll, the top version section is rolled but not yet released, and `ref` is still the head of `develop`). Run `promote` only when `promote` is `'true'`. While a roll-up pull request is open it would promote a `develop` whose `[Unreleased]` is not rolled yet, and the `release` check on the promotion pull request would fail; for a commit `develop` has moved past, the run for the newer commit decides.
 
 Every caller grants the `version` job `pull-requests: write`, a `dry-run` one included: the workflow declares it, and a called workflow cannot get more than its caller grants.
 
@@ -123,6 +124,7 @@ Notes:
 - When `[Unreleased]` is empty and the top version is already released, `promote` is `'false'` and the run leaves a notice: a promotion would carry no new version, and the `release` check on it would fail. Changes merged without a changelog entry, such as internal docs, wait on `develop` and ride along with the next release.
 - With `dry-run: true` no branch and no pull request are written, and the next version and its section go to the run summary. This repository runs that on every pull request into `develop`.
 - `ref` must be a commit of `develop`. A manual run for a commit that is not on `develop` fails; one for an older commit of `develop` writes nothing, as above.
+- `version-files` names other files that carry the version, separated by spaces or newlines, such as `pyproject.toml`, `package.json` or a plugin manifest. In each file, `version` rewrites the first line that sets `version` to a value starting with a digit, quoted or not: TOML `version = "1.2.0"`, YAML `version: '1.2.0'`, JSON `"version": "1.2.0",`. Only the value changes, and the line endings and a missing final newline are kept. The files go into the roll-up commit along with the changelog, and a file already at the version is left out. If a listed file is missing or has no such line, the run fails, dry runs included, so a caller's pull request preview catches a wrong list. The rule is about lines, not keys. Put the version line ahead of any other `version` line in the file, such as one in a nested JSON object or a `[tool.*]` table. Before it reports `promote: 'true'`, the run checks that every listed file is at the top version. A roll made by hand that missed a file fails here instead of being promoted.
 - Section headings must be `## [X.Y.Z] - YYYY-MM-DD`; a `## 1.2.0` heading without brackets fails the run. Headings inside fenced code blocks are left alone. CRLF line endings are kept.
 - Empty categories are dropped. Link reference definitions (`[1.2.0]: https://...`) are not created or updated; ones found under `[Unreleased]` move to the end of the file.
 - A promotion with no changelog entry at all is left alone and still fails the `release` check below.

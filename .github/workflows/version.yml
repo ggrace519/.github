@@ -14,7 +14,8 @@ name: version
 # bump, a `### Added` heading a minor one, anything else a patch. On 0.x a major bump
 # is a minor one. A version section that is neither tagged nor on the base
 # branch is pending: later entries fold into it and its version is worked out
-# again, never downwards, so a hand-edited heading stands.
+# again, never downwards, so a hand-edited heading stands. Files named in
+# `version-files` get the same version in the same commit.
 #
 # The pull request comes from `chore/roll-changelog`, a branch this workflow
 # owns: every run rebuilds it as the branch head plus one roll-up commit, and
@@ -42,6 +43,14 @@ on:
         description: Path of the changelog, relative to the repository root.
         type: string
         default: CHANGELOG.md
+      version-files:
+        description: >-
+          Other files that carry the version, separated by spaces or newlines. In each,
+          the first line that sets `version` to a value starting with a digit (TOML
+          `version = "1.2.0"`, YAML `version: 1.2.0`, JSON `"version": "1.2.0"`) is set
+          to the rolled version in the roll-up commit.
+        type: string
+        default: ""
       tag-prefix:
         description: Prefix of release tags; the version follows it.
         type: string
@@ -128,6 +137,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           TOKEN_SOURCE: ${{ steps.app.outputs.token && format('the app {0}', steps.app.outputs.app-slug) || 'GITHUB_TOKEN' }}
           CHANGELOG: ${{ inputs.changelog }}
+          VERSION_FILES: ${{ inputs.version-files }}
           PREFIX: ${{ inputs.tag-prefix }}
           TARGET_BRANCH: ${{ inputs.branch }}
           BASE_BRANCH: ${{ inputs.base }}
@@ -171,6 +181,19 @@ jobs:
           # Drop the blank lines around stdin.
           trim_blank() {
             awk 'NF { seen = 1 } seen { buf[++n] = $0; if (NF) last = n } END { for (i = 1; i <= last; i++) print buf[i] }'
+          }
+
+          # version-files: the first line in each that sets `version` to a value starting with
+          # a digit, quoted or not. \1 is ahead of the value, \2 the value, \3 the rest.
+          read -r -d '' -a bump_files <<< "$VERSION_FILES" || true
+          q=\"\'
+          vline="^([[:space:]]*[$q]?version[$q]?[[:space:]]*[:=][[:space:]]*[$q]?)([0-9][^$q,[:space:]]*)(.*)\$"
+          file_version() {
+            [ -f "$1" ] || fail "$1 is listed in version-files but does not exist."
+            local v
+            v=$(sed -nE "0,/$vline/s//\\2/p" "$1")
+            [ -n "$v" ] || fail "No line in $1 sets \`version\` to a version, which version-files needs."
+            printf '%s\n' "$v"
           }
 
           # finish <version> [<pull request>] [promote]
@@ -428,6 +451,11 @@ jobs:
             fi
             if [ "$has_unreleased" = false ] && [ "$version" = "$top_version" ]; then
               echo "$top_version is already rolled and [Unreleased] has no entries; nothing to roll."
+              # A roll made by hand may have left a version file behind; do not promote it.
+              for f in ${bump_files[@]+"${bump_files[@]}"}; do
+                v=$(file_version "$f")
+                [ "$v" = "$top_version" ] || fail "$f sets version $v, but $CHANGELOG is rolled into $top_version. Set it to $top_version."
+              done
               retire "$top_version" true
             fi
           fi
@@ -470,10 +498,30 @@ jobs:
           # A changelog with CRLF line endings keeps them.
           if [ "$crlf" = true ]; then sed -i 's/$/\r/' "$rolled"; fi
 
+          # The roll-up commit: the changelog and every version file not already at $version.
+          changes=$(mktemp)
+          echo '[]' > "$changes"
+          add_change() {
+            jq --arg path "$1" --rawfile contents <(base64 < "$2" | tr -d '\n') \
+              '. + [{path: $path, contents: $contents}]' "$changes" > "$changes.new"
+            mv "$changes.new" "$changes"
+          }
+          add_change "$CHANGELOG" "$rolled"
+          set_in=()
+          for f in ${bump_files[@]+"${bump_files[@]}"}; do
+            v=$(file_version "$f")
+            [ "$v" != "$version" ] || continue
+            sed -E "0,/$vline/s//\\1$version\\3/" "$f" > "$changes.file"
+            add_change "$f" "$changes.file"
+            set_in+=("\`$f\`")
+          done
+          also=""
+          [ "${#set_in[@]}" -eq 0 ] || also=" It also sets the version in ${set_in[*]}."
+
           {
             echo "## Next release: $PREFIX$version"
             echo
-            echo "A $level bump from $PREFIX$from."
+            echo "A $level bump from $PREFIX$from.$also"
             echo
             cat "$section"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -484,8 +532,6 @@ jobs:
           fi
 
           require_head
-          encoded=$(mktemp)
-          base64 < "$rolled" | tr -d '\n' > "$encoded"
           pr_title="chore(release): roll changelog into $version"
           # The commit is built on a scratch branch and the roll-up branch is then moved onto
           # it: a pull request whose branch points at the base commit, even for a moment, is
@@ -501,13 +547,12 @@ jobs:
             --arg branch "$staging" \
             --arg oid "$sha" \
             --arg headline "$pr_title" \
-            --arg path "$CHANGELOG" \
-            --rawfile contents "$encoded" \
+            --slurpfile changes "$changes" \
             '{query: $query, variables: {input: {
                branch: {repositoryNameWithOwner: $repo, branchName: $branch},
                expectedHeadOid: $oid,
                message: {headline: $headline},
-               fileChanges: {additions: [{path: $path, contents: $contents}]}}}}' \
+               fileChanges: {additions: $changes[0]}}}}' \
             | gh api graphql --input - --jq .data.createCommitOnBranch.commit.oid > "$out" 2> "$err"; then
             cat "$out" "$err" >&2
             gh api --method DELETE "repos/$repo/git/refs/heads/$staging" > /dev/null 2>&1 || true
@@ -527,7 +572,7 @@ jobs:
 
           pr_body=$(mktemp)
           {
-            echo "Rolls the \`[Unreleased]\` entries of \`$CHANGELOG\` into **$PREFIX$version**, a $level bump from $PREFIX$from."
+            echo "Rolls the \`[Unreleased]\` entries of \`$CHANGELOG\` into **$PREFIX$version**, a $level bump from $PREFIX$from.$also"
             echo
             echo "Merging this pull request is the decision to release $PREFIX$version: the next run opens or refreshes the promotion pull request, and merging that one tags the release. Use a merge commit."
             echo

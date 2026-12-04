@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-04
+
+### Added
+- `version` takes a `version-files` input that lists other files carrying the version, such as `pyproject.toml`, `package.json` or a plugin manifest. In each file, the first line that sets `version` is changed to the rolled version in the same roll-up commit as the changelog. Callers whose release has to bump these files by hand can now use `version` without leaving them stale. A listed file that is missing or has no version line fails the run, dry runs included. A roll made by hand that left one of them behind is not promoted. Leaving the input out keeps the old behaviour.
+
 ## [2.0.1] - 2026-11-22
 
 ### Fixed

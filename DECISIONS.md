@@ -48,3 +48,22 @@ Under ADR-001, `version` committed the rolled changelog straight to `develop`. T
 - A release takes two merges by a person: the roll-up into `develop`, then the promotion into `main`.
 - Without the app, each roll-up pull request costs one "Approve and run" click, as promotion pull requests do.
 - A branch ruleset on `develop` that requires pull requests no longer gets in the way. A ruleset that covers `chore/` branches would.
+
+## ADR-003: Version files are rewritten by a first-line rule, not per-format parsers
+
+Date: 2026-12-04. Status: accepted.
+
+### Context
+
+Some callers carry the version in files besides the changelog: `pyproject.toml`, a plugin's `plugin.yaml`, a dashboard `manifest.json`. `version` rolled only the changelog. It also owns the roll-up branch, so nobody can add the bump to the roll-up by hand. These callers therefore kept rolling and bumping by hand, and promoted without `version`. Every push to `develop` then opened a promotion pull request whose `release` check failed until someone did the roll.
+
+### Decision
+
+- `version` takes a `version-files` list. In each listed file it sets the first line that assigns `version` a value starting with a digit, and it sends those files in the same `createCommitOnBranch` call as the changelog. One roll-up commit carries the whole release.
+- The rule works on lines with `sed`, not on parsed TOML, YAML or JSON. The runner needs no extra tools (no Python, `yq` or `tomlq`), and only the value changes: comments, key order, quoting, line endings and a missing final newline are all kept, which a parse-and-dump round trip would not keep. The cost is that the rule is about the first matching line, not about a key path. A file that has another `version` line ahead of the real one is set wrong, and the README says so.
+- Mistakes fail loudly. A listed file that is missing or has no version line fails the run, dry runs included. Before it reports `promote: 'true'`, `version` checks that every listed file is at the top version, so a roll made by hand that missed a file is not promoted.
+
+### Consequences
+
+- This is an addition, so callers that leave the input out see no change.
+- A caller whose version lives in a nested key or behind an earlier `version` line cannot use the input as it is. The fix for that is to reorder the file, or to extend the rule then.

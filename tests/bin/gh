@@ -47,9 +47,12 @@ case "$method $path" in
     fi
     work=$(mktemp -d)
     git clone -q -b "$branch" "$REMOTE" "$work"
-    file=$(jq -r '.variables.input.fileChanges.additions[0].path' <<< "$req")
-    jq -r '.variables.input.fileChanges.additions[0].contents' <<< "$req" | base64 -d > "$work/$file"
-    git -C "$work" commit -qam "$(jq -r .variables.input.message.headline <<< "$req")"
+    # Every addition, as GitHub applies them: the whole file is replaced.
+    while IFS=$'\t' read -r file contents; do
+      base64 -d <<< "$contents" > "$work/$file"
+    done < <(jq -r '.variables.input.fileChanges.additions[] | [.path, .contents] | @tsv' <<< "$req")
+    git -C "$work" add -A
+    git -C "$work" commit -qm "$(jq -r .variables.input.message.headline <<< "$req")"
     git -C "$work" push -q origin "$branch"
     echo "gh stub: a warning on stderr must not break the caller" >&2
     git -C "$work" rev-parse HEAD

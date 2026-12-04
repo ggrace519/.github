@@ -39,7 +39,7 @@ new_changelog() { printf '%s\n' "$1" > "$W/CHANGELOG.md"; git -C "$W" commit -qa
 roll() {
   local o s; o=$(mktemp); s=$(mktemp)
   ( cd "$W" && env GITHUB_OUTPUT="$o" GITHUB_STEP_SUMMARY="$s" GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md \
-      PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN \
+      PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= \
       "$@" bash "$S/version.sh" ) > "$R/log" 2>&1
   rc=$?
   out_version=$(sed -n 's/^version=//p' "$o"); out_sha=$(sed -n 's/^sha=//p' "$o"); out_pr=$(sed -n 's/^pull-request=//p' "$o"); out_promote=$(sed -n 's/^promote=//p' "$o")
@@ -260,13 +260,71 @@ if grep -q '::error::Could not read the head of develop' "$R/log"; then ok "fail
 
 echo "ref that is not on the branch"; mkrepo v1.1.0; new_changelog "$(unrel $'### Added\n- x')"
 git -C "$W" switch -qc side; git -C "$W" commit -q --allow-empty -m side
-( cd "$W" && env GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN bash "$S/version.sh" ) > "$R/log" 2>&1
+( cd "$W" && env GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= bash "$S/version.sh" ) > "$R/log" 2>&1
 eq rc "$?" 1
 if grep -q '::error::.*is not on develop' "$R/log"; then ok "error names the branch"; else no "error: $(cat "$R/log")"; fi
 
 echo "link definitions: one blank line ahead of them"; RELEASED=$'# Changelog\n\n## [Unreleased]'; mkrepo
 new_changelog $'# Changelog\n\n## [Unreleased]\n\n### Fixed\n- x\n\n[Unreleased]: https://example.com/compare'; roll
 eq "tail" "$(cl | tail -n 3)" $'- x\n\n[Unreleased]: https://example.com/compare'
+
+# version-files fixtures: TOML with no final newline, YAML with CRLF and single quotes, and
+# JSON with a nested `version` further down, which is not the one to set.
+VF=$'pyproject.toml\nplugin.yaml manifest.json'
+files_note="It also sets the version in \`pyproject.toml\` \`plugin.yaml\` \`manifest.json\`."
+write_vf() {
+  printf '[project]\nname = "x"\nversion = "%s"\ndependencies = ["y"]' "$2" > "$1/pyproject.toml"
+  printf "name: x\r\nmanifest_version: 2\r\nversion: '%s'\r\n" "$2" > "$1/plugin.yaml"
+  printf '{\n  "name": "x",\n  "version": "%s",\n  "dep": {\n    "version": "9.9.9"\n  }\n}\n' "$2" > "$1/manifest.json"
+}
+# version_files <version>: put the fixture files at <version> on develop.
+version_files() { write_vf "$W" "$1"; git -C "$W" add -A; git -C "$W" commit -qm files; git -C "$W" push -q origin develop; }
+# same_files <label> <rev> <version>: the files at <rev> are the fixtures at <version>, byte for byte.
+same_files() {
+  local d f bad=""; d=$(mktemp -d "$R/want.XXXX"); write_vf "$d" "$3"
+  for f in pyproject.toml plugin.yaml manifest.json; do
+    cmp -s <(git -C "$REMOTE" cat-file blob "$2:$f") "$d/$f" || bad+=" $f"
+  done
+  eq "$1" "${bad:-none differ}" "none differ"
+}
+
+echo "version files are set in the roll-up commit"; mkrepo v1.1.0; version_files 1.1.0
+new_changelog "$(unrel $'### Fixed\n- a fix')"; before=$(git -C "$W" rev-parse HEAD)
+roll VERSION_FILES="$VF" DRY_RUN=true; eq "dry run rc" "$rc" 0
+if has_ref "$ROLL" || [ "$(pr length)" != 0 ]; then no "dry run writes nothing"; else ok "dry run writes nothing"; fi
+case $summary in *"$files_note"*) ok "summary names the files";; *) no "summary: $summary";; esac
+roll VERSION_FILES="$VF"; eq rc "$rc" 0; eq version "$out_version" 1.1.1
+eq "one commit on develop" "$(git -C "$REMOTE" rev-parse "$ROLL^")" "$before"
+same_files "files set to 1.1.1, shape kept" "$ROLL" 1.1.1
+case $(pr '.[0].body') in *"$files_note"*) ok "body names the files";; *) no "body: $(pr '.[0].body')";; esac
+release_check version-files
+echo "after the merge the files match and the run promotes"
+merge_roll; roll VERSION_FILES="$VF"; eq rc "$rc" 0; eq promote "$out_promote" true
+echo "a re-roll moves the files from the pending version"
+new_changelog "$(sed 's/^## \[Unreleased\]$/## [Unreleased]\n\n### Added\n- new/' "$W/CHANGELOG.md")"
+roll VERSION_FILES="$VF"; eq rc "$rc" 0; eq version "$out_version" 1.2.0; same_files "files set to 1.2.0" "$ROLL" 1.2.0
+
+echo "a file already at the version is left out of the commit"; mkrepo v1.1.0; version_files 1.1.0
+sed -i 's/1\.1\.0/1.1.1/' "$W/pyproject.toml"; git -C "$W" commit -qam bump; git -C "$W" push -q origin develop
+new_changelog "$(unrel $'### Fixed\n- x')"; roll VERSION_FILES="$VF"; eq rc "$rc" 0
+eq "files in the commit" "$(git -C "$REMOTE" diff --name-only "$ROLL^" "$ROLL" | sort | tr '\n' ' ')" "CHANGELOG.md manifest.json plugin.yaml "
+
+echo "a listed file that is missing or sets no version fails, dry run included"; mkrepo v1.1.0; version_files 1.1.0
+new_changelog "$(unrel $'### Fixed\n- x')"
+for run in true false; do
+  roll VERSION_FILES="$VF nope.toml" DRY_RUN=$run; eq "missing file, dry run $run" "$rc" 1
+  if grep -q '::error::nope.toml is listed in version-files but does not exist' "$R/log"; then ok "error names it"; else no "error: $(cat "$R/log")"; fi
+  roll VERSION_FILES=CHANGELOG.md DRY_RUN=$run; eq "no version line, dry run $run" "$rc" 1
+  if grep -q "::error::No line in CHANGELOG.md sets \`version\`" "$R/log"; then ok "error names it"; else no "error: $(cat "$R/log")"; fi
+done
+if has_ref "$ROLL" || has_ref "$ROLL-staging" || [ "$(pr length)" != 0 ]; then no "nothing written"; else ok "nothing written"; fi
+
+echo "a hand roll that left a version file behind is not promoted"; mkrepo v1.1.0; version_files 1.1.0
+new_changelog "$(sed 's/^## \[Unreleased\]$/## [Unreleased]\n\n## [1.1.1] - 2026-12-01\n\n### Fixed\n- x/' "$W/CHANGELOG.md")"
+for run in true false; do
+  roll VERSION_FILES="$VF" DRY_RUN=$run; eq "stale file, dry run $run" "$rc" 1; eq "no promote" "$out_promote" ""
+  if grep -q '::error::pyproject.toml sets version 1.1.0, but CHANGELOG.md is rolled into 1.1.1' "$R/log"; then ok "error names it"; else no "error: $(cat "$R/log")"; fi
+done
 
 echo "this repository's changelog"; mkrepo
 while read -r v; do git -C "$W" tag "v$v"; done < <(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$ROOT/CHANGELOG.md")
