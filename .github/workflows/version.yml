@@ -26,6 +26,10 @@ on:
         description: Other files whose first `version` line is set to the rolled version, separated by spaces or newlines.
         type: string
         default: ""
+      dependency-ignore:
+        description: Paths that start no release when a dependency update touches nothing else, separated by spaces or newlines.
+        type: string
+        default: ""
       tag-prefix:
         description: Prefix of release tags; the version follows it.
         type: string
@@ -100,6 +104,7 @@ jobs:
           TOKEN_SOURCE: ${{ steps.app.outputs.token && format('the app {0}', steps.app.outputs.app-slug) || 'GITHUB_TOKEN' }}
           CHANGELOG: ${{ inputs.changelog }}
           VERSION_FILES: ${{ inputs.version-files }}
+          DEPENDENCY_IGNORE: ${{ inputs.dependency-ignore }}
           PREFIX: ${{ inputs.tag-prefix }}
           TARGET_BRANCH: ${{ inputs.branch }}
           BASE_BRANCH: ${{ inputs.base }}
@@ -123,8 +128,7 @@ jobs:
           # A list item that leads with the word, bold or not: `- BREAKING: ...`.
           breaking='^[[:space:]]*[-*+][[:space:]]+(\*\*|__)?BREAKING'
 
-          # True when semantic version $1 is newer than $2. Cores compare numerically;
-          # on an equal core a release outranks a pre-release.
+          # True when semantic version $1 is newer than $2; a release outranks its pre-releases.
           semver_gt() {
             local a=$1 b=$2
             if [ "${a%%-*}" != "${b%%-*}" ]; then
@@ -174,8 +178,7 @@ jobs:
           branch_head() {
             gh api "repos/$repo/git/ref/heads/$TARGET_BRANCH" --jq .object.sha
           }
-          # $TARGET_BRANCH no longer ends at this commit. When it moved on, the run for its
-          # new head does the work; a commit that was never on it is a wrong `ref`.
+          # $TARGET_BRANCH moved on, or `ref` was never on it.
           not_head() {
             git fetch --quiet --no-tags origin "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"
             if ! git merge-base --is-ancestor "$sha" "origin/$TARGET_BRANCH"; then
@@ -184,7 +187,6 @@ jobs:
             echo "::notice::$TARGET_BRANCH moved on from ${sha:0:7}; the run for its new head rolls the changelog."
             finish "$current"
           }
-          # Nothing is written for a commit that is not the branch head.
           require_head() {
             local head
             head=$(branch_head) || fail "Could not read the head of $TARGET_BRANCH."
@@ -240,8 +242,7 @@ jobs:
           git fetch --quiet --force origin 'refs/tags/*:refs/tags/*'
           git fetch --quiet --no-tags origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" 2>/dev/null || true
 
-          # Split the changelog: the preamble, the [Unreleased] body, the top version
-          # section, and everything below it, which is kept as it is.
+          # Split the changelog; everything below the top version section is kept as it is.
           preamble=()
           unreleased=()
           top=()
@@ -346,16 +347,18 @@ jobs:
 
           # Dependency updates carry no changelog entry, so write one for each such commit since
           # the top version was rolled, except those that touch the changelog or nothing but
-          # .github/ (ADR-004). The hash keeps a later run from listing the commit again.
+          # ignored paths (ADR-004, 005). The hash keeps a later run from listing the commit again.
           if [ -n "$top_version" ]; then
             deps=()
+            read -r -d '' -a ignored <<< ".github $DEPENDENCY_IGNORE" || true
             shipped=$(git rev-parse -q --verify "origin/$BASE_BRANCH" || true)
             since=$(git log -1 --format=%H -S"## [$top_version]" -- "$CHANGELOG")
             while IFS=$'\t' read -r c author subject; do
               [[ $author == 'dependabot[bot]' || $subject =~ ^[a-z]+\(deps(-[a-z]+)?\)!?:\  ]] || continue
               if grep -qF -- "(${c:0:7})" "$CHANGELOG"; then continue; fi
               [ -z "$(git diff-tree --no-commit-id --name-only -r "$c" -- "$CHANGELOG")" ] || continue
-              [ -n "$(git diff-tree --no-commit-id --name-only -r "$c" -- . ':(exclude).github')" ] || continue
+              files=$(git diff-tree --no-commit-id --name-only -r "$c" -- . "${ignored[@]/#/:(exclude)}") || fail "dependency-ignore has a path git does not accept: $DEPENDENCY_IGNORE"
+              [ -n "$files" ] || continue
               if [[ $subject =~ ^[a-z]+(\([^\)]*\))?!?:\ +(.*)$ ]]; then subject=${BASH_REMATCH[2]}; fi
               # Dependabot may leave the versions to the body; a group of several has no single one.
               if [[ $subject != *" from "* ]]; then v=$(git log -1 --format=%b "$c" | sed -nE 's/^(Bumps|Updates) .*( from [^ ]+ to [^ ]*[^ .])\.?$/\2/p' | sort -u); [[ $v == *$'\n'* ]] || subject+=$v; fi
@@ -392,8 +395,7 @@ jobs:
           done
           [ "$BUMP" = auto ] || level=$BUMP
 
-          # Bump from the newest release: the highest stable tag, or the changelog's
-          # newest released section when that is ahead of the tags.
+          # Bump from the highest stable tag, or from a released section ahead of the tags.
           from=0.0.0
           while IFS= read -r t; do
             v=${t#"$PREFIX"}
@@ -427,8 +429,7 @@ jobs:
 
           version=$next
           if [ "$pending" = true ]; then
-            # A pre-release heading was written by hand and is kept; otherwise the pending
-            # version only ever moves up.
+            # A pre-release heading is kept; otherwise the pending version only moves up.
             if [[ $top_version == *-* ]] || semver_gt "$top_version" "$next"; then
               version=$top_version
             fi
@@ -564,8 +565,7 @@ jobs:
             echo "Maintained by the shared \`version\` workflow. Every run on \`$TARGET_BRANCH\` rebuilds \`$roll_branch\` as its head plus this one commit, so do not push to it and put notes in a comment."
           } > "$pr_body"
 
-          # REST, not gh pr edit: that command queries Projects (classic) and fails once
-          # GitHub returns the deprecation error.
+          # REST, not gh pr edit, which fails on GitHub's Projects (classic) deprecation.
           update_pr() {
             jq -n --arg title "$pr_title" --rawfile body "$pr_body" '{title: $title, body: $body}' \
               | gh api --method PATCH "repos/$repo/pulls/$1" --input - > /dev/null
