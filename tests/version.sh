@@ -366,6 +366,11 @@ roll; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
 commit 'build(deps): bump later from 1 to 2' package.json "$BOT"; roll; eq version "$out_version" 1.1.2
 eq section "$(cl | sed -n '/^## \[1.1.2\]/,/^## \[1.1.1\]/p' | grep '^-')" "- Bump later from 1 to 2 ($H)"
 
+echo "an update that shipped without an entry is not listed later"; mkrepo v1.1.0
+commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"; roll; merge_roll
+commit 'chore(deps): bump late from 1 to 2' package.json "$BOT"; git -C "$W" tag v1.1.1; git -C "$W" push -q origin develop:main --tags
+roll; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
+
 echo "a squashed promotion does not bring back released updates"; mkrepo v1.1.0
 # Rolled by hand, so no hash in the changelog covers the commit: only the range does.
 commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"

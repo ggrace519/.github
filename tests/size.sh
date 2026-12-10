@@ -7,7 +7,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 # Line budgets, relative to the repository root.
 declare -A budget=(
-  [.github/workflows/version.yml]=595
+  [.github/workflows/version.yml]=596
 )
 
 failed=0

@@ -349,6 +349,7 @@ jobs:
           # .github/ (ADR-004). The hash keeps a later run from listing the commit again.
           if [ -n "$top_version" ]; then
             deps=()
+            shipped=$(git rev-parse -q --verify "origin/$BASE_BRANCH" || true)
             since=$(git log -1 --format=%H -S"## [$top_version]" -- "$CHANGELOG")
             while IFS=$'\t' read -r c author subject; do
               [[ $author == 'dependabot[bot]' || $subject =~ ^[a-z]+\(deps(-[a-z]+)?\)!?:\  ]] || continue
@@ -360,7 +361,7 @@ jobs:
               [[ $subject == *" from "* ]] || subject+=$(git log -1 --format=%b "$c" | sed -nE 's/^Bumps .*( from [^ ]+ to [^ ]+)\.$/\1/p')
               # In backticks, so that the name of a scoped package mentions nobody.
               deps+=("- $(sed -E "s#(^|[ ,])(@[^ ,]+)#\\1\`\\2\`#g" <<< "${subject^}") (${c:0:7})")
-            done < <(git log --no-merges --reverse --format='%H%x09%an%x09%s' "${since:+$since..}HEAD")
+            done < <(git log --no-merges --reverse --format='%H%x09%an%x09%s' "${since:+$since..}HEAD" ${shipped:+"^$shipped"})
             [ "${#deps[@]}" -eq 0 ] || unreleased+=("" "### Dependencies" "${deps[@]}")
           fi
 

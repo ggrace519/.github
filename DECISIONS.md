@@ -80,7 +80,7 @@ Dependabot does not write changelog entries. After a release, a `develop` that g
 
 - `version` generates the entries while it rolls. Nothing is written to Dependabot's branches: parallel updates would conflict on the same changelog lines, and Dependabot stops rebasing a branch that someone else has pushed to.
 - A dependency commit is one that Dependabot wrote or whose subject has a `deps` scope, so lockfile updates made by hand count too.
-- The range starts at the commit that added the top version heading to the changelog, not at the tag or `main`. A repository that squashed a promotion never has those commits on `main` and would list them in every release. The short hash in each entry covers the other case: a re-roll that keeps the version keeps that starting commit, so a commit whose hash is already in the changelog is skipped.
+- The range starts at the commit that added the top version heading to the changelog, not at the tag or `main`. A repository that squashed a promotion never has those commits on `main` and would list them in every release. The short hash in each entry covers the other case: a re-roll that keeps the version keeps that starting commit, so a commit whose hash is already in the changelog is skipped. A commit already on the base branch has shipped and is skipped too.
 - Commits that only touch `.github/` are left out, judged by their files because callers use the same subject prefix for both kinds. They do not change what is released, and would otherwise publish an identical package.
 - When nothing is left to release, `version` closes the open promotion pull request. It closes only one that a bot opened, so a person can still promote on purpose.
 - There is no input to turn this off, until a caller needs one.

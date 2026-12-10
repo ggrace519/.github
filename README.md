@@ -68,7 +68,7 @@ On `0.x` a major bump becomes a minor one, and a repository with no release yet 
 
 A version section that has no tag and is not on `main` yet is pending. When `develop` moves again before the promotion is merged, the new entries are folded into the pending section category by category and its version is worked out again, so one promotion is one release. The version only moves up: edit the heading by hand (for example to `2.0.0`, or to a pre-release such as `1.3.0-rc.1`) and later runs keep it.
 
-Dependency updates need no changelog entry. `version` finds the commits since the top version section was added to the changelog that Dependabot wrote, or whose subject has a `deps` scope (`chore(deps): ...`, `build(deps-dev): ...`), and lists them under `### Dependencies`, each with its short commit hash. It leaves out commits that only touch `.github/`, commits that change the changelog themselves, and commits whose hash is already in the changelog. A repository whose changelog has no version section yet gets no such entries.
+Dependency updates need no changelog entry. `version` finds the commits since the top version section was added to the changelog that Dependabot wrote, or whose subject has a `deps` scope (`chore(deps): ...`, `build(deps-dev): ...`), and lists them under `### Dependencies`, each with its short commit hash. It leaves out commits that only touch `.github/`, commits that change the changelog themselves, commits already on `main`, and commits whose hash is already in the changelog. A repository whose changelog has no version section yet gets no such entries.
 
 To add it, replace the `jobs:` block of the `promote` caller above with this one and change the caller's permissions to `contents: write` and `pull-requests: write`:
 
