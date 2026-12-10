@@ -342,6 +342,8 @@ commit 'chore(deps): bump next from 1.0 to 1.1' package.json "$BOT"; a=$H
 commit 'chore(deps-dev): Bump @scope/a, @scope/b' package.json "$BOT" 'Bumps [x](https://example.com) from 2.0.0 to 2.1.0.'; b=$H
 commit 'chore(deps): bump idna (lockfile-only)' uv.lock; c=$H
 commit 'Bump left-pad from 1 to 2' package.json "$BOT"; d=$H
+commit 'chore(deps): Bump one (@who)' package.json "$BOT" $'Bumps the group with 1 update: one.\n\nUpdates `one` from 7.1.0 to 8.0.0'; f=$H
+commit 'chore(deps): Bump the group with 2 updates' package.json "$BOT" $'Updates `a` from 1 to 2\n\nUpdates `b` from 3 to 4'; g=$H
 commit 'ci(deps): bump actions/checkout from 6 to 7' .github/workflows/ci.yml "$BOT"
 commit 'fix: not a dependency' src.txt
 commit 'chore(deps): bump noted from 1 to 2' noted.lock
@@ -351,6 +353,8 @@ eq section "$(section 1.1.1)" "### Dependencies
 - Bump \`@scope/a\`, \`@scope/b\` from 2.0.0 to 2.1.0 ($b)
 - Bump idna (lockfile-only) ($c)
 - Bump left-pad from 1 to 2 ($d)
+- Bump one (\`@who\`) from 7.1.0 to 8.0.0 ($f)
+- Bump the group with 2 updates ($g)
 - Bump noted from 1 to 2 ($H)"
 release_check dependencies
 echo "merging that roll-up promotes, and the same commits are not rolled again"
