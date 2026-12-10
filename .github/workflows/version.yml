@@ -1,28 +1,7 @@
 name: version
 
-# Reusable changelog roll-up for repositories that keep a Keep a Changelog
-# CHANGELOG.md and semantic versions. Run it on the integration branch (develop)
-# after CI passes and before `promote`. It works out the next version from the
-# entries under `## [Unreleased]`, moves them into a dated `## [X.Y.Z]` section
-# and opens a pull request with that into the branch. Merging the pull request
-# is the decision to release; the next run then has nothing to roll, and
-# `promote` opens the promotion pull request with the changelog that `release`
-# tags on the merge.
-#
-# The version is the latest release bumped by the highest level its entries ask
-# for: an entry that starts with BREAKING or a `### Breaking` heading is a major
-# bump, a `### Added` heading a minor one, anything else a patch. On 0.x a major bump
-# is a minor one. A version section that is neither tagged nor on the base
-# branch is pending: later entries fold into it and its version is worked out
-# again, never downwards, so a hand-edited heading stands. Files named in
-# `version-files` get the same version in the same commit.
-#
-# The pull request comes from `chore/roll-changelog`, a branch this workflow
-# owns: every run rebuilds it as the branch head plus one roll-up commit, and
-# deletes it once there is nothing left to roll. The commit is made through the
-# API, so GitHub signs it. Give the workflow a GitHub App (`app-client-id` and
-# `app-private-key`) to open the pull request as the app, so that its checks run
-# on their own; with GITHUB_TOKEN GitHub holds them until someone approves the run.
+# Reusable changelog roll-up, as a pull request into the integration branch.
+# See the README ("version", "Release app") and ADR-001..004.
 
 on:
   workflow_call:
@@ -44,11 +23,11 @@ on:
         type: string
         default: CHANGELOG.md
       version-files:
-        description: >-
-          Other files that carry the version, separated by spaces or newlines. In each,
-          the first line that sets `version` to a value starting with a digit (TOML
-          `version = "1.2.0"`, YAML `version: 1.2.0`, JSON `"version": "1.2.0"`) is set
-          to the rolled version in the roll-up commit.
+        description: Other files whose first `version` line is set to the rolled version, separated by spaces or newlines.
+        type: string
+        default: ""
+      dependency-ignore:
+        description: Paths that start no release when a dependency update touches nothing else, separated by spaces or newlines.
         type: string
         default: ""
       tag-prefix:
@@ -56,9 +35,7 @@ on:
         type: string
         default: v
       bump:
-        description: >-
-          auto works the level out from the entries; patch, minor or major
-          forces it.
+        description: auto works the level out from the entries; patch, minor or major forces it.
         type: string
         default: auto
       dry-run:
@@ -66,15 +43,11 @@ on:
         type: boolean
         default: false
       runs-on:
-        description: >-
-          Runner for the job: a label (ubuntu-latest) or a JSON array of labels,
-          e.g. '["self-hosted","linux"]'. The runner needs git, gh and jq.
+        description: Runner label, or a JSON array of labels. The runner needs git, gh and jq.
         type: string
         default: ubuntu-latest
       app-client-id:
-        description: >-
-          Client ID of a GitHub App installed on the repository with Contents and
-          Pull requests read and write. Empty uses GITHUB_TOKEN.
+        description: Client ID of the GitHub App to act as (README, "Release app"). Empty uses GITHUB_TOKEN.
         type: string
         default: ""
     secrets:
@@ -89,15 +62,10 @@ on:
         description: The commit the run looked at (`ref`); the one to promote when `pull-request` is empty.
         value: ${{ jobs.roll.outputs.sha }}
       pull-request:
-        description: >-
-          Number of the roll-up pull request this run opened or updated; empty when
-          there was nothing to roll.
+        description: Number of the roll-up pull request this run opened or updated; empty when there was nothing to roll.
         value: ${{ jobs.roll.outputs.pull-request }}
       promote:
-        description: >-
-          'true' when `ref` is the head of `branch`, nothing is left to roll and the top
-          version section is rolled but not yet released: the caller should run
-          `promote` for `sha`. Never 'true' on a dry run.
+        description: "'true' when the caller should run `promote` for `sha`. Never 'true' on a dry run."
         value: ${{ jobs.roll.outputs.promote }}
 
 permissions:
@@ -118,9 +86,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
 
-      # No continue-on-error: an app that is configured but cannot mint a token (not
-      # installed on this repository, a wrong key) fails the run instead of quietly
-      # falling back to GITHUB_TOKEN.
+      # No continue-on-error: a configured app that cannot mint a token fails the run.
       - name: Mint the app token
         id: app
         if: inputs.app-client-id != ''
@@ -138,6 +104,7 @@ jobs:
           TOKEN_SOURCE: ${{ steps.app.outputs.token && format('the app {0}', steps.app.outputs.app-slug) || 'GITHUB_TOKEN' }}
           CHANGELOG: ${{ inputs.changelog }}
           VERSION_FILES: ${{ inputs.version-files }}
+          DEPENDENCY_IGNORE: ${{ inputs.dependency-ignore }}
           PREFIX: ${{ inputs.tag-prefix }}
           TARGET_BRANCH: ${{ inputs.branch }}
           BASE_BRANCH: ${{ inputs.base }}
@@ -158,12 +125,10 @@ jobs:
           semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
           linkdef='^\[[^]]+\]:\ '
           fence='^[[:space:]]*(```|~~~)'
-          # A list item that leads with the word, bold or not: `- BREAKING: ...`. A mention
-          # further into an entry does not count.
+          # A list item that leads with the word, bold or not: `- BREAKING: ...`.
           breaking='^[[:space:]]*[-*+][[:space:]]+(\*\*|__)?BREAKING'
 
-          # True when semantic version $1 is newer than $2. Cores compare numerically;
-          # on an equal core a release outranks a pre-release.
+          # True when semantic version $1 is newer than $2; a release outranks its pre-releases.
           semver_gt() {
             local a=$1 b=$2
             if [ "${a%%-*}" != "${b%%-*}" ]; then
@@ -183,8 +148,7 @@ jobs:
             awk 'NF { seen = 1 } seen { buf[++n] = $0; if (NF) last = n } END { for (i = 1; i <= last; i++) print buf[i] }'
           }
 
-          # version-files: the first line in each that sets `version` to a value starting with
-          # a digit, quoted or not. \1 is ahead of the value, \2 the value, \3 the rest.
+          # version-files: \1 is ahead of the value, \2 the value, \3 the rest.
           read -r -d '' -a bump_files <<< "$VERSION_FILES" || true
           q=\"\'
           vline="^([[:space:]]*[$q]?version[$q]?[[:space:]]*[:=][[:space:]]*[$q]?)([0-9][^$q,[:space:]]*)(.*)\$"
@@ -214,8 +178,7 @@ jobs:
           branch_head() {
             gh api "repos/$repo/git/ref/heads/$TARGET_BRANCH" --jq .object.sha
           }
-          # $TARGET_BRANCH no longer ends at this commit. When it moved on, the run for its
-          # new head does the work; a commit that was never on it is a wrong `ref`.
+          # $TARGET_BRANCH moved on, or `ref` was never on it.
           not_head() {
             git fetch --quiet --no-tags origin "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"
             if ! git merge-base --is-ancestor "$sha" "origin/$TARGET_BRANCH"; then
@@ -224,7 +187,6 @@ jobs:
             echo "::notice::$TARGET_BRANCH moved on from ${sha:0:7}; the run for its new head rolls the changelog."
             finish "$current"
           }
-          # Nothing is written for a commit that is not the branch head.
           require_head() {
             local head
             head=$(branch_head) || fail "Could not read the head of $TARGET_BRANCH."
@@ -245,23 +207,28 @@ jobs:
               gh api --method POST "repos/$repo/git/refs" -f ref="refs/heads/$1" -f sha="$2" > /dev/null
             fi
           }
+          # find_pr <base> <head> [jq condition]
           find_pr() {
-            gh api "repos/$repo/pulls?state=open&base=$TARGET_BRANCH&head=${repo%%/*}:$roll_branch" --jq '.[0].number // empty'
+            gh api "repos/$repo/pulls?state=open&base=$1&head=${repo%%/*}:$2" --jq "map(select(${3:-true})) | .[0].number // empty"
           }
-          # Nothing left to roll: close the roll-up pull request and delete its branch, which
-          # is still there after a merge unless the repository deletes merged branches, and
-          # a staging branch that a cancelled run left behind. retire <version> [promote]:
-          # `ref` may be promoted only when it carries a rolled, unreleased version.
+          close_pr() {
+            gh api --method POST "repos/$repo/issues/$1/comments" -f body="$2" > /dev/null
+            gh api --method PATCH "repos/$repo/pulls/$1" -f state=closed > /dev/null
+            echo "Closed pull request #$1."
+          }
+          # Nothing left to roll: close the roll-up pull request and delete its branches.
+          # retire <version> [promote]: without `true`, `ref` carries no unreleased version,
+          # and an open promotion pull request is closed too, as its release check must fail.
+          # One that a person opened is left alone.
           retire() {
             local pr b
             [ "$DRY_RUN" != true ] || finish "$1"
             require_head
-            pr=$(find_pr) || fail "Could not look up the roll-up pull request."
-            if [ -n "$pr" ]; then
-              gh api --method POST "repos/$repo/issues/$pr/comments" \
-                -f body="$TARGET_BRANCH has nothing left to roll, so this roll-up pull request is closed." > /dev/null
-              gh api --method PATCH "repos/$repo/pulls/$pr" -f state=closed > /dev/null
-              echo "Closed the roll-up pull request #$pr."
+            pr=$(find_pr "$TARGET_BRANCH" "$roll_branch") || fail "Could not look up the roll-up pull request."
+            [ -z "$pr" ] || close_pr "$pr" "$TARGET_BRANCH has nothing left to roll, so this roll-up pull request is closed."
+            if [ "${2:-}" != true ]; then
+              pr=$(find_pr "$BASE_BRANCH" "$TARGET_BRANCH" '.user.type == "Bot"') || fail "Could not look up the promotion pull request."
+              [ -z "$pr" ] || close_pr "$pr" "$TARGET_BRANCH has no changelog entries to release, so this promotion pull request is closed. A new one is opened when there is a version to release."
             fi
             for b in "$roll_branch" "$staging"; do
               if ref_exists "$b"; then
@@ -275,8 +242,7 @@ jobs:
           git fetch --quiet --force origin 'refs/tags/*:refs/tags/*'
           git fetch --quiet --no-tags origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" 2>/dev/null || true
 
-          # Split the changelog: the preamble, the [Unreleased] body, the top version
-          # section, and everything below it, which is kept as it is.
+          # Split the changelog; everything below the top version section is kept as it is.
           preamble=()
           unreleased=()
           top=()
@@ -322,8 +288,7 @@ jobs:
             esac
           done < "$CHANGELOG"
 
-          # The top version section is pending while it is neither tagged nor on the
-          # base branch: it was rolled by an earlier run and has not been released.
+          # Pending: rolled by an earlier run, but neither tagged nor on the base branch yet.
           pending=false
           if [ -n "$top_version" ] \
             && ! git rev-parse -q --verify "refs/tags/$PREFIX$top_version" > /dev/null; then
@@ -337,9 +302,8 @@ jobs:
             fail "Top section \"$top_version\" in $CHANGELOG is not a semantic version (X.Y.Z)."
           fi
 
-          # Entries are gathered per `### Category`, in order of first appearance. Lines
-          # ahead of the first category are kept under the key ":loose". Link reference
-          # definitions move to the end of the file.
+          # Entries are gathered per `### Category`, in order of first appearance; the key
+          # ":loose" holds lines ahead of the first one. Link definitions move to the end.
           categories=()
           declare -A title=() body=()
           links=()
@@ -381,6 +345,29 @@ jobs:
             add_chunk "$key" "$chunk"
           }
 
+          # Dependency updates carry no changelog entry, so write one for each such commit since
+          # the top version was rolled, except those that touch the changelog or nothing but
+          # ignored paths (ADR-004, 005). The hash keeps a later run from listing the commit again.
+          if [ -n "$top_version" ]; then
+            deps=()
+            read -r -d '' -a ignored <<< ".github $DEPENDENCY_IGNORE" || true
+            shipped=$(git rev-parse -q --verify "origin/$BASE_BRANCH" || true)
+            since=$(git log -1 --format=%H -S"## [$top_version]" -- "$CHANGELOG")
+            while IFS=$'\t' read -r c author subject; do
+              [[ $author == 'dependabot[bot]' || $subject =~ ^[a-z]+\(deps(-[a-z]+)?\)!?:\  ]] || continue
+              if grep -qF -- "(${c:0:7})" "$CHANGELOG"; then continue; fi
+              [ -z "$(git diff-tree --no-commit-id --name-only -r "$c" -- "$CHANGELOG")" ] || continue
+              files=$(git diff-tree --no-commit-id --name-only -r "$c" -- . "${ignored[@]/#/:(exclude)}") || fail "dependency-ignore has a path git does not accept: $DEPENDENCY_IGNORE"
+              [ -n "$files" ] || continue
+              if [[ $subject =~ ^[a-z]+(\([^\)]*\))?!?:\ +(.*)$ ]]; then subject=${BASH_REMATCH[2]}; fi
+              # Dependabot may leave the versions to the body; a group of several has no single one.
+              if [[ $subject != *" from "* ]]; then v=$(git log -1 --format=%b "$c" | sed -nE 's/^(Bumps|Updates) .*( from [^ ]+ to [^ ]*[^ .])\.?$/\2/p' | sort -u); [[ $v == *$'\n'* ]] || subject+=$v; fi
+              # In backticks, so that the name of a scoped package mentions nobody.
+              deps+=("- $(sed -E "s#(^|[ ,(])(@[^ ,)]+)#\\1\`\\2\`#g" <<< "${subject^}") (${c:0:7})")
+            done < <(git log --no-merges --reverse --format='%H%x09%an%x09%s' "${since:+$since..}HEAD" ${shipped:+"^$shipped"})
+            [ "${#deps[@]}" -eq 0 ] || unreleased+=("" "### Dependencies" "${deps[@]}")
+          fi
+
           if [ "$pending" = true ]; then
             absorb ${top[@]+"${top[@]}"}
           fi
@@ -408,8 +395,7 @@ jobs:
           done
           [ "$BUMP" = auto ] || level=$BUMP
 
-          # Bump from the newest release: the highest stable tag, or the changelog's
-          # newest released section when that is ahead of the tags.
+          # Bump from the highest stable tag, or from a released section ahead of the tags.
           from=0.0.0
           while IFS= read -r t; do
             v=${t#"$PREFIX"}
@@ -434,8 +420,7 @@ jobs:
             minor) next="$major.$((minor + 1)).0" ;;
             patch) next="$major.$minor.$((patch + 1))" ;;
           esac
-          # A tagged pre-release of a later version is a floor: 2.0.0-rc.1 is followed by
-          # 2.0.0, not by 1.4.1.
+          # A tagged pre-release is a floor: 2.0.0-rc.1 is followed by 2.0.0, not by 1.4.1.
           while IFS= read -r t; do
             v=${t#"$PREFIX"}
             [[ $v =~ $semver && $v == *-* ]] || continue
@@ -444,8 +429,7 @@ jobs:
 
           version=$next
           if [ "$pending" = true ]; then
-            # A pre-release heading was written by hand and is kept; otherwise the pending
-            # version only ever moves up.
+            # A pre-release heading is kept; otherwise the pending version only moves up.
             if [[ $top_version == *-* ]] || semver_gt "$top_version" "$next"; then
               version=$top_version
             fi
@@ -533,9 +517,8 @@ jobs:
 
           require_head
           pr_title="chore(release): roll changelog into $version"
-          # The commit is built on a scratch branch and the roll-up branch is then moved onto
-          # it: a pull request whose branch points at the base commit, even for a moment, is
-          # closed by GitHub. createCommitOnBranch, not git push, so that GitHub signs it.
+          # Built on a scratch branch, because GitHub closes a pull request whose branch points
+          # at its base; by createCommitOnBranch, so that GitHub signs it (ADR-002).
           # shellcheck disable=SC2016
           query='mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }'
           point "$staging" "$sha"
@@ -560,8 +543,7 @@ jobs:
           fi
           commit=$(cat "$out")
           [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "Unexpected answer to the roll-up commit: $commit"
-          # The staging branch was just set to $sha, so expectedHeadOid cannot tell whether
-          # $TARGET_BRANCH moved meanwhile. Check again before the pull request changes.
+          # expectedHeadOid guards the staging branch only; check $TARGET_BRANCH again.
           head=$(branch_head) || fail "Could not read the head of $TARGET_BRANCH."
           if [ "$head" != "$sha" ]; then
             gh api --method DELETE "repos/$repo/git/refs/heads/$staging" > /dev/null
@@ -583,14 +565,13 @@ jobs:
             echo "Maintained by the shared \`version\` workflow. Every run on \`$TARGET_BRANCH\` rebuilds \`$roll_branch\` as its head plus this one commit, so do not push to it and put notes in a comment."
           } > "$pr_body"
 
-          # REST, not gh pr edit: that command queries Projects (classic) and fails once
-          # GitHub returns the deprecation error.
+          # REST, not gh pr edit, which fails on GitHub's Projects (classic) deprecation.
           update_pr() {
             jq -n --arg title "$pr_title" --rawfile body "$pr_body" '{title: $title, body: $body}' \
               | gh api --method PATCH "repos/$repo/pulls/$1" --input - > /dev/null
             echo "Updated the roll-up pull request #$1."
           }
-          pr=$(find_pr) || fail "Could not look up the roll-up pull request."
+          pr=$(find_pr "$TARGET_BRANCH" "$roll_branch") || fail "Could not look up the roll-up pull request."
           if [ -n "$pr" ]; then
             update_pr "$pr"
           elif pr=$(jq -n --arg title "$pr_title" --rawfile body "$pr_body" --arg head "$roll_branch" --arg base "$TARGET_BRANCH" \
@@ -599,7 +580,7 @@ jobs:
             echo "Opened the roll-up pull request #$pr."
           else
             # Another run may have opened it in the meantime.
-            pr=$(find_pr) || true
+            pr=$(find_pr "$TARGET_BRANCH" "$roll_branch") || true
             if [ -z "$pr" ]; then
               cat "$err" >&2
               fail "Opening the roll-up pull request failed. Workflows may open pull requests only when the repository allows it (Settings → Actions → General)."

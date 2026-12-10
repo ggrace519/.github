@@ -39,7 +39,7 @@ new_changelog() { printf '%s\n' "$1" > "$W/CHANGELOG.md"; git -C "$W" commit -qa
 roll() {
   local o s; o=$(mktemp); s=$(mktemp)
   ( cd "$W" && env GITHUB_OUTPUT="$o" GITHUB_STEP_SUMMARY="$s" GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md \
-      PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= \
+      PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= DEPENDENCY_IGNORE= \
       "$@" bash "$S/version.sh" ) > "$R/log" 2>&1
   rc=$?
   out_version=$(sed -n 's/^version=//p' "$o"); out_sha=$(sed -n 's/^sha=//p' "$o"); out_pr=$(sed -n 's/^pull-request=//p' "$o"); out_promote=$(sed -n 's/^promote=//p' "$o")
@@ -260,7 +260,7 @@ if grep -q '::error::Could not read the head of develop' "$R/log"; then ok "fail
 
 echo "ref that is not on the branch"; mkrepo v1.1.0; new_changelog "$(unrel $'### Added\n- x')"
 git -C "$W" switch -qc side; git -C "$W" commit -q --allow-empty -m side
-( cd "$W" && env GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= bash "$S/version.sh" ) > "$R/log" 2>&1
+( cd "$W" && env GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= DEPENDENCY_IGNORE= bash "$S/version.sh" ) > "$R/log" 2>&1
 eq rc "$?" 1
 if grep -q '::error::.*is not on develop' "$R/log"; then ok "error names the branch"; else no "error: $(cat "$R/log")"; fi
 
@@ -325,6 +325,109 @@ for run in true false; do
   roll VERSION_FILES="$VF" DRY_RUN=$run; eq "stale file, dry run $run" "$rc" 1; eq "no promote" "$out_promote" ""
   if grep -q '::error::pyproject.toml sets version 1.1.0, but CHANGELOG.md is rolled into 1.1.1' "$R/log"; then ok "error names it"; else no "error: $(cat "$R/log")"; fi
 done
+
+# commit <subject> <file> [author] [body]: a commit on develop that touches <file>.
+commit() {
+  mkdir -p "$W/$(dirname "$2")"; echo "$RANDOM$RANDOM" >> "$W/$2"; git -C "$W" add -A
+  git -C "$W" commit -q --author "${3:-t} <t@example.com>" -m "$1" -m "${4:-}"; git -C "$W" push -q origin develop
+  H=$(git -C "$W" rev-parse HEAD); H=${H:0:7}
+}
+# section <version>: the body of a version section on the roll-up branch.
+section() { cl | sed -n "/^## \\[$1\\]/,/^## \\[1.1.0\\]/p" | sed '1,2d;$d' | sed '$d'; }
+BOT='dependabot[bot]'
+
+RELEASED=$'# Changelog\n\n## [Unreleased]\n\n## [1.1.0] - 2026-11-07\n\n### Added\n- old feature'
+echo "dependency updates with no changelog entry are rolled into a patch release"; mkrepo v1.1.0
+commit 'chore(deps): bump next from 1.0 to 1.1' package.json "$BOT"; a=$H
+commit 'chore(deps-dev): Bump @scope/a, @scope/b' package.json "$BOT" 'Bumps [x](https://example.com) from 2.0.0 to 2.1.0.'; b=$H
+commit 'chore(deps): bump idna (lockfile-only)' uv.lock; c=$H
+commit 'Bump left-pad from 1 to 2' package.json "$BOT"; d=$H
+commit 'chore(deps): Bump one (@who)' package.json "$BOT" $'Bumps the group with 1 update: one.\n\nUpdates `one` from 7.1.0 to 8.0.0'; f=$H
+commit 'chore(deps): Bump the group with 2 updates' package.json "$BOT" $'Updates `a` from 1 to 2\n\nUpdates `b` from 3 to 4'; g=$H
+commit 'ci(deps): bump actions/checkout from 6 to 7' .github/workflows/ci.yml "$BOT"
+commit 'fix: not a dependency' src.txt
+commit 'chore(deps): bump noted from 1 to 2' noted.lock
+roll; eq rc "$rc" 0; eq version "$out_version" 1.1.1; eq pull-request "$out_pr" 1; eq promote "$out_promote" false
+eq section "$(section 1.1.1)" "### Dependencies
+- Bump next from 1.0 to 1.1 ($a)
+- Bump \`@scope/a\`, \`@scope/b\` from 2.0.0 to 2.1.0 ($b)
+- Bump idna (lockfile-only) ($c)
+- Bump left-pad from 1 to 2 ($d)
+- Bump one (\`@who\`) from 7.1.0 to 8.0.0 ($f)
+- Bump the group with 2 updates ($g)
+- Bump noted from 1 to 2 ($H)"
+release_check dependencies
+echo "merging that roll-up promotes, and the same commits are not rolled again"
+commit 'chore(deps): bump raced from 1 to 2' package.json "$BOT"; e=$H
+git -C "$W" fetch -q; merge_roll
+roll; eq "bump merged ahead of the roll-up is picked up" "$out_pr" 2; eq version "$out_version" 1.1.1
+eq "each commit once" "$(cl | grep -oE '\([0-9a-f]{7}\)$' | sort | uniq -d)" ""; eq "raced is in" "$(cl | grep -c "($e)")" 1
+release_check re-roll
+merge_roll; roll; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" true
+echo "after the release only newer updates count"
+git -C "$W" tag v1.1.1; git -C "$W" push -q origin develop:main --tags
+roll; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
+commit 'build(deps): bump later from 1 to 2' package.json "$BOT"; roll; eq version "$out_version" 1.1.2
+eq section "$(cl | sed -n '/^## \[1.1.2\]/,/^## \[1.1.1\]/p' | grep '^-')" "- Bump later from 1 to 2 ($H)"
+
+echo "an update that shipped without an entry is not listed later"; mkrepo v1.1.0
+commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"; roll; merge_roll
+commit 'chore(deps): bump late from 1 to 2' package.json "$BOT"; git -C "$W" tag v1.1.1; git -C "$W" push -q origin develop:main --tags
+roll; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
+
+echo "a squashed promotion does not bring back released updates"; mkrepo v1.1.0
+# Rolled by hand, so no hash in the changelog covers the commit: only the range does.
+commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"
+new_changelog "$(sed 's/^## \[1.1.0\].*/## [1.1.1] - 2026-12-01\n\n### Changed\n- updates\n\n&/' "$W/CHANGELOG.md")"
+git -C "$W" switch -q main; git -C "$W" merge -q --squash develop > /dev/null; git -C "$W" commit -qm squashed; git -C "$W" tag v1.1.1
+git -C "$W" push -q origin main --tags; git -C "$W" switch -q develop
+roll; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
+
+echo "dependency updates join written entries and do not lower the level"; mkrepo v1.1.0
+commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"; a=$H
+new_changelog "$(unrel $'### Added\n- thing\n\n### Dependencies\n- by hand')"; roll; eq version "$out_version" 1.2.0
+eq section "$(section 1.2.0)" $'### Added\n- thing\n\n### Dependencies\n- by hand\n- Bump x from 1 to 2 ('"$a)"
+release_check joined
+
+echo "an update whose commit wrote its own entry is not listed twice"; mkrepo v1.1.0
+printf '%s\n' "$(unrel $'### Changed\n- x 2')" > "$W/CHANGELOG.md"; commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"
+roll; eq section "$(section 1.1.1)" $'### Changed\n- x 2'
+
+echo "updates that only touch .github/ are not released"; mkrepo v1.1.0
+commit 'ci(deps): bump actions/checkout from 6 to 7' .github/workflows/ci.yml "$BOT"
+roll; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
+
+echo "updates that only touch ignored paths are not released"; mkrepo v1.1.0
+commit 'chore(deps): bump locked from 1 to 2' uv.lock "$BOT"
+commit 'chore(deps): bump fixture from 1 to 2' tests/app/package-lock.json "$BOT"
+commit 'ci(deps): bump actions/checkout from 6 to 7' .github/workflows/ci.yml "$BOT"
+roll DEPENDENCY_IGNORE=$'uv.lock\ntests/app'; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
+roll DRY_RUN=true; eq "they count when not ignored" "$out_version" 1.1.1
+roll DEPENDENCY_IGNORE=uv.lock DRY_RUN=true
+case $summary in *locked*) no "only the listed path is ignored";; *fixture*) ok "only the listed path is ignored";; *) no "only the listed path is ignored";; esac
+echo lock >> "$W/uv.lock"; commit 'chore(deps): bump both from 1 to 2' pyproject.toml "$BOT"
+roll DEPENDENCY_IGNORE='uv.lock tests/app'; eq "an update that touches another file too counts" "$(section 1.1.1)" "### Dependencies
+- Bump both from 1 to 2 ($H)"
+roll DEPENDENCY_IGNORE=../x; eq "bad path fails" "$rc" 1
+if grep -q '::error::dependency-ignore has a path' "$R/log"; then ok "error names the input"; else no "error: $(cat "$R/log")"; fi
+
+echo "a repository with no version yet gets no dependency entries"; RELEASED_SAVE=$RELEASED
+RELEASED=$'# Changelog\n\n## [Unreleased]'; mkrepo; commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"
+roll; eq rc "$rc" 0; eq pull-request "$out_pr" ""; RELEASED=$RELEASED_SAVE
+
+# promotion <Bot|User>: an open promotion pull request that this account opened.
+promotion() { jq -n --arg t "$1" '[{number: 1, state: "open", base: "main", head: "develop", user: {type: $t}, comments: []}]' > "$REMOTE/prs.json"; }
+state() { pr '.[0] | "\(.state) \(.comments | length)"'; }
+echo "a promotion pull request with nothing to release is closed"; mkrepo v1.1.0; commit docs NOTES.md
+promotion Bot; roll DRY_RUN=true; eq "dry run leaves it open" "$(state)" "open 0"
+roll; eq rc "$rc" 0; eq closed "$(state)" "closed 1"
+promotion User; roll; eq rc "$rc" 0; eq "one a person opened is kept" "$(state)" "open 0"
+echo "a promotion pull request with something to release is kept"; promotion Bot
+new_changelog "$(unrel $'### Fixed\n- x')"; roll; eq "roll-up waiting" "$(state)" "open 0"
+merge_roll; roll; eq promote "$out_promote" true; eq "version rolled" "$(state)" "open 0"
+echo "a superseded run leaves the promotion pull request alone"; mkrepo v1.1.0; promotion Bot
+git clone -q -b develop "$REMOTE" "$R/other"; git -C "$R/other" commit -q --allow-empty -m later; git -C "$R/other" push -q origin develop
+roll; eq rc "$rc" 0; eq "kept" "$(state)" "open 0"
 
 echo "this repository's changelog"; mkrepo
 while read -r v; do git -C "$W" tag "v$v"; done < <(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$ROOT/CHANGELOG.md")
