@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- `version` writes changelog entries for dependency updates. Dependabot does not add any, so after a release a repository that merged only dependency updates had nothing to roll, and its promotion pull request failed the `release` check until some other change was merged. The roll-up now lists each dependency commit since the last roll under `### Dependencies`, which makes a patch release. Updates that only touch `.github/`, such as action bumps, are left out and do not start a release. Callers get this with the pin bump and change nothing (#45).
+
+### Fixed
+- `version` closes an open promotion pull request, with a comment, when nothing is left to release. It used to stay open and fail its `release` check on every push to `develop`. Only pull requests opened by a bot are closed (#45).
+
 ## [2.1.0] - 2026-12-04
 
 ### Added

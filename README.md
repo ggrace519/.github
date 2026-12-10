@@ -62,11 +62,13 @@ The version is the latest release bumped by the highest level the entries ask fo
 | --- | --- |
 | An entry that starts with `BREAKING` (`- BREAKING: ...`, bold or not), or a `### Breaking` heading | major |
 | A `### Added` heading | minor |
-| Anything else (`Changed`, `Fixed`, `Docs`, ...) | patch |
+| Anything else (`Changed`, `Fixed`, `Docs`, dependency updates, ...) | patch |
 
 On `0.x` a major bump becomes a minor one, and a repository with no release yet starts from `0.0.0`. The `bump` input (`patch`, `minor`, `major`) overrides the level for one run.
 
 A version section that has no tag and is not on `main` yet is pending. When `develop` moves again before the promotion is merged, the new entries are folded into the pending section category by category and its version is worked out again, so one promotion is one release. The version only moves up: edit the heading by hand (for example to `2.0.0`, or to a pre-release such as `1.3.0-rc.1`) and later runs keep it.
+
+Dependency updates need no changelog entry. `version` finds the commits since the top version section was added to the changelog that Dependabot wrote, or whose subject has a `deps` scope (`chore(deps): ...`, `build(deps-dev): ...`), and lists them under `### Dependencies`, each with its short commit hash. It leaves out commits that only touch `.github/`, commits that change the changelog themselves, and commits whose hash is already in the changelog. A repository whose changelog has no version section yet gets no such entries.
 
 To add it, replace the `jobs:` block of the `promote` caller above with this one and change the caller's permissions to `contents: write` and `pull-requests: write`:
 
@@ -121,13 +123,13 @@ Notes:
 - Once there is nothing left to roll, the run closes any open roll-up pull request with a comment and deletes `chore/roll-changelog` (and a `chore/roll-changelog-staging` left by a cancelled run). This also removes the branch after a merge in repositories that do not delete merged branches.
 - Without an app, the pull request is opened with `GITHUB_TOKEN`, and its CI waits for "Approve and run" as on the promotion pull request. A branch ruleset that covers `chore/` branches refuses the commit; the run fails with an error that says so.
 - When `develop` has moved past `ref`, before or during the run, the run writes nothing and `promote` is `'false'`. The run for the newer commit does the work.
-- When `[Unreleased]` is empty and the top version is already released, `promote` is `'false'` and the run leaves a notice: a promotion would carry no new version, and the `release` check on it would fail. Changes merged without a changelog entry, such as internal docs, wait on `develop` and ride along with the next release.
+- When `[Unreleased]` is empty and the top version is already released, `promote` is `'false'` and the run leaves a notice: a promotion would carry no new version, and the `release` check on it would fail. A promotion pull request that a bot left open is closed with a comment; one that a person opened is left alone. Changes merged without a changelog entry, such as internal docs or updates of GitHub Actions, wait on `develop` and ride along with the next release.
 - With `dry-run: true` no branch and no pull request are written, and the next version and its section go to the run summary. This repository runs that on every pull request into `develop`.
 - `ref` must be a commit of `develop`. A manual run for a commit that is not on `develop` fails; one for an older commit of `develop` writes nothing, as above.
 - `version-files` names other files that carry the version, separated by spaces or newlines, such as `pyproject.toml`, `package.json` or a plugin manifest. In each file, `version` rewrites the first line that sets `version` to a value starting with a digit, quoted or not: TOML `version = "1.2.0"`, YAML `version: '1.2.0'`, JSON `"version": "1.2.0",`. Only the value changes, and the line endings and a missing final newline are kept. The files go into the roll-up commit along with the changelog, and a file already at the version is left out. If a listed file is missing or has no such line, the run fails, dry runs included, so a caller's pull request preview catches a wrong list. The rule is about lines, not keys. Put the version line ahead of any other `version` line in the file, such as one in a nested JSON object or a `[tool.*]` table. Before it reports `promote: 'true'`, the run checks that every listed file is at the top version. A roll made by hand that missed a file fails here instead of being promoted.
 - Section headings must be `## [X.Y.Z] - YYYY-MM-DD`; a `## 1.2.0` heading without brackets fails the run. Headings inside fenced code blocks are left alone. CRLF line endings are kept.
 - Empty categories are dropped. Link reference definitions (`[1.2.0]: https://...`) are not created or updated; ones found under `[Unreleased]` move to the end of the file.
-- A promotion with no changelog entry at all is left alone and still fails the `release` check below.
+- A promotion pull request that a person opens for changes with no changelog entry still fails the `release` check below.
 
 ## Release app
 
