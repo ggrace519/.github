@@ -15,6 +15,7 @@ if [ "${1:-}" = --method ]; then method=$2; shift 2; fi
 path=$1; shift
 declare -A field=()
 input=false
+jq_filter=.
 while [ $# -gt 0 ]; do
   case $1 in
     # -F sends true as a JSON boolean; GitHub refuses the string "true" for force.
@@ -22,7 +23,7 @@ while [ $# -gt 0 ]; do
         field[${2%%=*}]=${2#*=}; shift 2 ;;
     -F) field[${2%%=*}]=${2#*=}; shift 2 ;;
     --input) input=true; shift 2 ;;
-    --jq) shift 2 ;;
+    --jq) jq_filter=$2; shift 2 ;;
     *) echo "gh stub: unexpected flag: $1" >&2; exit 64 ;;
   esac
 done
@@ -93,11 +94,11 @@ case "$method $path" in
     IFS='&' read -ra kv <<< "$query"
     for p in "${kv[@]}"; do q[${p%%=*}]=${p#*=}; done
     jq -r --arg s "${q[state]}" --arg b "${q[base]}" --arg h "${q[head]#*:}" \
-      'map(select(.state == $s and .base == $b and .head == $h)) | .[0].number // empty' "$prs"
+      'map(select(.state == $s and .base == $b and .head == $h))' "$prs" | jq -r "$jq_filter"
     ;;
   "POST repos/"*"/pulls")
     n=$(jq 'length + 1' "$prs")
-    jq --argjson n "$n" --argjson r "$req" '. + [$r + {number: $n, state: "open", comments: []}]' "$prs" | save
+    jq --argjson n "$n" --argjson r "$req" '. + [$r + {number: $n, state: "open", user: {type: "Bot"}, comments: []}]' "$prs" | save
     if [ -n "${STUB_PR_RACE:-}" ]; then
       echo "gh: Validation Failed: A pull request already exists for o:$(jq -r .head <<< "$req"). (HTTP 422)" >&2
       exit 1
