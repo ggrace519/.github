@@ -358,7 +358,7 @@ jobs:
               [ -n "$(git diff-tree --no-commit-id --name-only -r "$c" -- . ':(exclude).github')" ] || continue
               if [[ $subject =~ ^[a-z]+(\([^\)]*\))?!?:\ +(.*)$ ]]; then subject=${BASH_REMATCH[2]}; fi
               # Dependabot may leave the versions to the body; a group of several has no single one.
-              if [[ $subject != *" from "* ]]; then v=$(git log -1 --format=%b "$c" | sed -nE 's/^(Bumps|Updates) .*( from [^ ]+ to [^ ]+)\.?$/\2/p' | sort -u); [[ $v == *$'\n'* ]] || subject+=$v; fi
+              if [[ $subject != *" from "* ]]; then v=$(git log -1 --format=%b "$c" | sed -nE 's/^(Bumps|Updates) .*( from [^ ]+ to [^ ]*[^ .])\.?$/\2/p' | sort -u); [[ $v == *$'\n'* ]] || subject+=$v; fi
               # In backticks, so that the name of a scoped package mentions nobody.
               deps+=("- $(sed -E "s#(^|[ ,(])(@[^ ,)]+)#\\1\`\\2\`#g" <<< "${subject^}") (${c:0:7})")
             done < <(git log --no-merges --reverse --format='%H%x09%an%x09%s' "${since:+$since..}HEAD" ${shipped:+"^$shipped"})
