@@ -91,3 +91,19 @@ Dependabot does not write changelog entries. After a release, a `develop` that g
 - Development dependencies count, since a grouped update cannot be split by its commit.
 - Rolling by hand counts every earlier update as covered.
 - An entry deleted by hand from a pending section returns if that version is rolled again and the commit is in range.
+
+## ADR-005: A caller names the lockfiles that its releases do not contain
+
+Date: 2026-12-10. Status: accepted. Extends ADR-004.
+
+### Context
+
+A lockfile-only update changes what a container image or a deployed app runs, but not what a library publishes: its users resolve versions from the manifest. Under ADR-004 both start a release, so a library would publish the same package again.
+
+### Decision
+
+`version` takes a `dependency-ignore` list of paths, empty by default, added to the built-in `.github/`. An update that touches only those paths is not listed. Lockfiles are not ignored by default or detected: whether a release contains one depends on how the caller builds it, and a wrong guess would silently hold back a security update.
+
+### Consequences
+
+A caller that lists a lockfile its build does install from no longer releases those updates on their own. They ride along, unlisted, with the next release.

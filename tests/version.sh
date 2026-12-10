@@ -39,7 +39,7 @@ new_changelog() { printf '%s\n' "$1" > "$W/CHANGELOG.md"; git -C "$W" commit -qa
 roll() {
   local o s; o=$(mktemp); s=$(mktemp)
   ( cd "$W" && env GITHUB_OUTPUT="$o" GITHUB_STEP_SUMMARY="$s" GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md \
-      PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= \
+      PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= DEPENDENCY_IGNORE= \
       "$@" bash "$S/version.sh" ) > "$R/log" 2>&1
   rc=$?
   out_version=$(sed -n 's/^version=//p' "$o"); out_sha=$(sed -n 's/^sha=//p' "$o"); out_pr=$(sed -n 's/^pull-request=//p' "$o"); out_promote=$(sed -n 's/^promote=//p' "$o")
@@ -260,7 +260,7 @@ if grep -q '::error::Could not read the head of develop' "$R/log"; then ok "fail
 
 echo "ref that is not on the branch"; mkrepo v1.1.0; new_changelog "$(unrel $'### Added\n- x')"
 git -C "$W" switch -qc side; git -C "$W" commit -q --allow-empty -m side
-( cd "$W" && env GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= bash "$S/version.sh" ) > "$R/log" 2>&1
+( cd "$W" && env GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= DEPENDENCY_IGNORE= bash "$S/version.sh" ) > "$R/log" 2>&1
 eq rc "$?" 1
 if grep -q '::error::.*is not on develop' "$R/log"; then ok "error names the branch"; else no "error: $(cat "$R/log")"; fi
 
@@ -396,6 +396,20 @@ roll; eq section "$(section 1.1.1)" $'### Changed\n- x 2'
 echo "updates that only touch .github/ are not released"; mkrepo v1.1.0
 commit 'ci(deps): bump actions/checkout from 6 to 7' .github/workflows/ci.yml "$BOT"
 roll; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
+
+echo "updates that only touch ignored paths are not released"; mkrepo v1.1.0
+commit 'chore(deps): bump locked from 1 to 2' uv.lock "$BOT"
+commit 'chore(deps): bump fixture from 1 to 2' tests/app/package-lock.json "$BOT"
+commit 'ci(deps): bump actions/checkout from 6 to 7' .github/workflows/ci.yml "$BOT"
+roll DEPENDENCY_IGNORE=$'uv.lock\ntests/app'; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
+roll DRY_RUN=true; eq "they count when not ignored" "$out_version" 1.1.1
+roll DEPENDENCY_IGNORE=uv.lock DRY_RUN=true
+case $summary in *locked*) no "only the listed path is ignored";; *fixture*) ok "only the listed path is ignored";; *) no "only the listed path is ignored";; esac
+echo lock >> "$W/uv.lock"; commit 'chore(deps): bump both from 1 to 2' pyproject.toml "$BOT"
+roll DEPENDENCY_IGNORE='uv.lock tests/app'; eq "an update that touches another file too counts" "$(section 1.1.1)" "### Dependencies
+- Bump both from 1 to 2 ($H)"
+roll DEPENDENCY_IGNORE=../x; eq "bad path fails" "$rc" 1
+if grep -q '::error::dependency-ignore has a path' "$R/log"; then ok "error names the input"; else no "error: $(cat "$R/log")"; fi
 
 echo "a repository with no version yet gets no dependency entries"; RELEASED_SAVE=$RELEASED
 RELEASED=$'# Changelog\n\n## [Unreleased]'; mkrepo; commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"
