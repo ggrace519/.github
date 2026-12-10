@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-10
+
 ### Added
 - `version` writes changelog entries for dependency updates. Dependabot does not add any, so after a release a repository that merged only dependency updates had nothing to roll, and its promotion pull request failed the `release` check until some other change was merged. The roll-up now lists each dependency commit since the last roll under `### Dependencies`, which makes a patch release. Updates that only touch `.github/`, such as action bumps, are left out and do not start a release. Callers get this with the pin bump and change nothing (#45).
 - `version` takes a `dependency-ignore` input: paths that start no release when a dependency update touches nothing else. A package that is published without its lockfile lists it there (`dependency-ignore: uv.lock`), so that lockfile-only updates do not publish the same package again. Leave the lockfile out of the list when the build installs from it.
