@@ -65,7 +65,10 @@ release_check() {
   eq "$1: release.yml dry-run accepts it" "$?" 0
   git -C "$W" switch -q develop
 }
-today=$(date -u +%F)
+# A fixed day, for the scripts too: a run that crosses midnight must not change the expected heading.
+export today=2020-02-02
+date() { echo "$today"; }
+export -f date
 RELEASED='# Changelog
 
 ## [Unreleased]

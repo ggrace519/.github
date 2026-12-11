@@ -193,7 +193,7 @@ Notes:
     "include": ["refs/tags/v*"], "exclude": ["refs/tags/v[0-9]", "refs/tags/v[0-9][0-9]"]}}}'
   ```
   The alternative is a `token` secret holding a fine-grained PAT (contents: write) of a repository admin, who bypasses the ruleset.
-- Adopting it in a repository whose `main` is already tagged at the changelog's top version is a no-op until the next version lands.
+- Adopt it together with a new version. When `main` is already tagged at the changelog's top version, the commit that adds the caller is not the tagged one, so the run fails, dry run included, until the changelog has a new `## [X.Y.Z] - YYYY-MM-DD` section.
 
 ## Versioning
 
