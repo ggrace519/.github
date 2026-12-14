@@ -7,6 +7,7 @@
 #   STUB_PR_RACE=1   opening a pull request fails because another run just opened it
 #   STUB_MOVE=1      the target branch gains a commit right after the roll-up commit
 #   STUB_REF_502=b   reading branch b fails with a server error
+#   STUB_WRITE_EMPTY=n  the first n branch writes get an empty answer, which gh cannot parse
 set -euo pipefail
 [ "${1:-}" = api ] || { echo "gh stub: unexpected call: $*" >&2; exit 64; }
 shift
@@ -33,6 +34,10 @@ prs="$REMOTE/prs.json"
 [ -f "$prs" ] || echo '[]' > "$prs"
 save() { local t; t=$(mktemp); cat > "$t"; mv "$t" "$prs"; }
 
+if [ "$method" != GET ] && [[ $path == *"/git/refs"* ]] && [ "${STUB_WRITE_EMPTY:-0}" -gt 0 ]; then
+  n=$(cat "$REMOTE/write-fails" 2> /dev/null || echo 0)
+  if [ "$n" -lt "$STUB_WRITE_EMPTY" ]; then echo $((n + 1)) > "$REMOTE/write-fails"; echo "unexpected end of JSON input" >&2; exit 1; fi
+fi
 case "$method $path" in
   "GET graphql")
     if [ -n "${STUB_REFUSE:-}" ]; then

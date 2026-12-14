@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- `version`: a failed branch write (creating, moving or deleting the roll-up and staging branches) no
+  longer stops the run with nothing but gh's error. An empty answer from GitHub once ended a run with only
+  "unexpected end of JSON input", after the roll-up commit was made, and left the staging branch behind.
+  Each write is now tried again once after a server error or an empty answer, and otherwise stops with an
+  error that names the write.
+
 ## [2.2.0] - 2026-12-10
 
 ### Added
