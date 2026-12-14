@@ -152,10 +152,13 @@ jobs:
           read -r -d '' -a bump_files <<< "$VERSION_FILES" || true
           q=\"\'
           vline="^([[:space:]]*[$q]?version[$q]?[[:space:]]*[:=][[:space:]]*[$q]?)([0-9][^$q,[:space:]]*)(.*)\$"
+          uvline='^(version = ")([^"]+)("\nsource = \{ (editable|virtual) = "\." \}.*)$'
+          # pick <file>: how sed finds its version line (in a uv.lock: the package at ".", not line 1).
+          pick() { case $1 in uv.lock|*/uv.lock) echo "/^version = \"/N;s/$uvline/" ;; *) echo "0,/$vline/s//" ;; esac; }
           file_version() {
             [ -f "$1" ] || fail "$1 is listed in version-files but does not exist."
             local v
-            v=$(sed -nE "0,/$vline/s//\\2/p" "$1")
+            v=$(sed -nE "$(pick "$1")\\2/p" "$1")
             [ -n "$v" ] || fail "No line in $1 sets \`version\` to a version, which version-files needs."
             printf '%s\n' "$v"
           }
@@ -222,10 +225,9 @@ jobs:
             gh api --method PATCH "repos/$repo/pulls/$1" -f state=closed > /dev/null
             echo "Closed pull request #$1."
           }
-          # Nothing left to roll: close the roll-up pull request and delete its branches.
-          # retire <version> [promote]: without `true`, `ref` carries no unreleased version,
-          # and an open promotion pull request is closed too, as its release check must fail.
-          # One that a person opened is left alone.
+          # retire <version> [promote]: nothing left to roll; close the roll-up pull request, delete its
+          # branches. Without `true`, `ref` has no unreleased version, so an open promotion pull request
+          # is closed too (its release check must fail), unless a person opened it.
           retire() {
             local pr b
             [ "$DRY_RUN" != true ] || finish "$1"
@@ -305,8 +307,7 @@ jobs:
             fail "Top section \"$top_version\" in $CHANGELOG is not a semantic version (X.Y.Z)."
           fi
 
-          # Entries are gathered per `### Category`, in order of first appearance; the key
-          # ":loose" holds lines ahead of the first one. Link definitions move to the end.
+          # Entries per `### Category`, first-seen order (":loose": lines before the first); links go last.
           categories=()
           declare -A title=() body=()
           links=()
@@ -348,9 +349,8 @@ jobs:
             add_chunk "$key" "$chunk"
           }
 
-          # Dependency updates carry no changelog entry, so write one for each such commit since
-          # the top version was rolled, except those that touch the changelog or nothing but
-          # ignored paths (ADR-004, 005). The hash keeps a later run from listing the commit again.
+          # Dependency updates have no entry: write one per such commit since the top version was rolled,
+          # bar those touching the changelog or only ignored paths (ADR-004, 005). The hash stops repeats.
           if [ -n "$top_version" ]; then
             deps=()
             read -r -d '' -a ignored <<< ".github $DEPENDENCY_IGNORE" || true
@@ -498,7 +498,7 @@ jobs:
           for f in ${bump_files[@]+"${bump_files[@]}"}; do
             v=$(file_version "$f")
             [ "$v" != "$version" ] || continue
-            sed -E "0,/$vline/s//\\1$version\\3/" "$f" > "$changes.file"
+            sed -E "$(pick "$f")\\1$version\\3/" "$f" > "$changes.file"
             add_change "$f" "$changes.file"
             set_in+=("\`$f\`")
           done

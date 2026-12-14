@@ -279,21 +279,27 @@ echo "link definitions: one blank line ahead of them"; RELEASED=$'# Changelog\n\
 new_changelog $'# Changelog\n\n## [Unreleased]\n\n### Fixed\n- x\n\n[Unreleased]: https://example.com/compare'; roll
 eq "tail" "$(cl | tail -n 3)" $'- x\n\n[Unreleased]: https://example.com/compare'
 
-# version-files fixtures: TOML with no final newline, YAML with CRLF and single quotes, and
-# JSON with a nested `version` further down, which is not the one to set.
-VF=$'pyproject.toml\nplugin.yaml manifest.json'
-files_note="It also sets the version in \`pyproject.toml\` \`plugin.yaml\` \`manifest.json\`."
+# version-files fixtures: TOML with no final newline, YAML with CRLF and single quotes, JSON
+# with a nested `version` further down, which is not the one to set, and a uv.lock whose first
+# `version` is its format and whose project entry (source ".") comes after a dependency.
+VF=$'pyproject.toml\nplugin.yaml manifest.json py/uv.lock'
+VF_FILES="pyproject.toml plugin.yaml manifest.json py/uv.lock"
+files_note="It also sets the version in \`pyproject.toml\` \`plugin.yaml\` \`manifest.json\` \`py/uv.lock\`."
+write_uv_lock() {
+  printf 'version = 1\nrevision = 3\n\n[[package]]\nname = "y"\nversion = "9.9.9"\nsource = { registry = "https://pypi.org/simple" }\n\n[[package]]\nname = "x"\nversion = "%s"\nsource = { %s = "." }\ndependencies = [\n    { name = "y" },\n]\n' "$2" "${3:-editable}" > "$1"
+}
 write_vf() {
   printf '[project]\nname = "x"\nversion = "%s"\ndependencies = ["y"]' "$2" > "$1/pyproject.toml"
   printf "name: x\r\nmanifest_version: 2\r\nversion: '%s'\r\n" "$2" > "$1/plugin.yaml"
   printf '{\n  "name": "x",\n  "version": "%s",\n  "dep": {\n    "version": "9.9.9"\n  }\n}\n' "$2" > "$1/manifest.json"
+  mkdir -p "$1/py"; write_uv_lock "$1/py/uv.lock" "$2"
 }
 # version_files <version>: put the fixture files at <version> on develop.
 version_files() { write_vf "$W" "$1"; git -C "$W" add -A; git -C "$W" commit -qm files; git -C "$W" push -q origin develop; }
 # same_files <label> <rev> <version>: the files at <rev> are the fixtures at <version>, byte for byte.
 same_files() {
   local d f bad=""; d=$(mktemp -d "$R/want.XXXX"); write_vf "$d" "$3"
-  for f in pyproject.toml plugin.yaml manifest.json; do
+  for f in $VF_FILES; do
     cmp -s <(git -C "$REMOTE" cat-file blob "$2:$f") "$d/$f" || bad+=" $f"
   done
   eq "$1" "${bad:-none differ}" "none differ"
@@ -315,10 +321,16 @@ echo "a re-roll moves the files from the pending version"
 new_changelog "$(sed 's/^## \[Unreleased\]$/## [Unreleased]\n\n### Added\n- new/' "$W/CHANGELOG.md")"
 roll VERSION_FILES="$VF"; eq rc "$rc" 0; eq version "$out_version" 1.2.0; same_files "files set to 1.2.0" "$ROLL" 1.2.0
 
+echo "a virtual project's uv.lock is set too"; mkrepo v1.1.0; version_files 1.1.0
+write_uv_lock "$W/uv.lock" 1.1.0 virtual; git -C "$W" add -A; git -C "$W" commit -qm lock; git -C "$W" push -q origin develop
+new_changelog "$(unrel $'### Fixed\n- x')"; roll VERSION_FILES=uv.lock; eq rc "$rc" 0
+d=$(mktemp -d "$R/want.XXXX"); write_uv_lock "$d/uv.lock" 1.1.1 virtual
+if cmp -s <(git -C "$REMOTE" cat-file blob "$ROLL:uv.lock") "$d/uv.lock"; then ok "virtual lock set"; else no "virtual lock: $(git -C "$REMOTE" cat-file blob "$ROLL:uv.lock")"; fi
+
 echo "a file already at the version is left out of the commit"; mkrepo v1.1.0; version_files 1.1.0
 sed -i 's/1\.1\.0/1.1.1/' "$W/pyproject.toml"; git -C "$W" commit -qam bump; git -C "$W" push -q origin develop
 new_changelog "$(unrel $'### Fixed\n- x')"; roll VERSION_FILES="$VF"; eq rc "$rc" 0
-eq "files in the commit" "$(git -C "$REMOTE" diff --name-only "$ROLL^" "$ROLL" | sort | tr '\n' ' ')" "CHANGELOG.md manifest.json plugin.yaml "
+eq "files in the commit" "$(git -C "$REMOTE" diff --name-only "$ROLL^" "$ROLL" | sort | tr '\n' ' ')" "CHANGELOG.md manifest.json plugin.yaml py/uv.lock "
 
 echo "a listed file that is missing or sets no version fails, dry run included"; mkrepo v1.1.0; version_files 1.1.0
 new_changelog "$(unrel $'### Fixed\n- x')"
@@ -327,6 +339,11 @@ for run in true false; do
   if grep -q '::error::nope.toml is listed in version-files but does not exist' "$R/log"; then ok "error names it"; else no "error: $(cat "$R/log")"; fi
   roll VERSION_FILES=CHANGELOG.md DRY_RUN=$run; eq "no version line, dry run $run" "$rc" 1
   if grep -q "::error::No line in CHANGELOG.md sets \`version\`" "$R/log"; then ok "error names it"; else no "error: $(cat "$R/log")"; fi
+  # Its format line `version = 1` is not the project's version: a lock with no "." entry fails.
+  sed -i '/source = { editable = "." }/d' "$W/py/uv.lock"
+  roll VERSION_FILES=py/uv.lock DRY_RUN=$run; eq "uv.lock without its project, dry run $run" "$rc" 1
+  if grep -q "::error::No line in py/uv.lock sets \`version\`" "$R/log"; then ok "error names it"; else no "error: $(cat "$R/log")"; fi
+  git -C "$W" checkout -q -- py/uv.lock
 done
 if has_ref "$ROLL" || has_ref "$ROLL-staging" || [ "$(pr length)" != 0 ]; then no "nothing written"; else ok "nothing written"; fi
 
