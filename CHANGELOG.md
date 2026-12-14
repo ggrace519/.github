@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-14
+
 ### Fixed
 - `version`: a failed branch write (creating, moving or deleting the roll-up and staging branches) no
   longer stops the run with nothing but gh's error. An empty answer from GitHub once ended a run with only
