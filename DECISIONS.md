@@ -68,6 +68,8 @@ Some callers carry the version in files besides the changelog: `pyproject.toml`,
 - This is an addition, so callers that leave the input out see no change.
 - A caller whose version lives in a nested key or behind an earlier `version` line cannot use the input as it is. The fix for that is to reorder the file, or to extend the rule then.
 
+**Amendment (2026-12-14): uv.lock.** A uv project's lockfile records the project's own version, and it fell behind at every release. A uv.lock can't be reordered (uv writes it), and its first `version` line is the lockfile format, so the rule was extended by file name rather than by a parser: in a file named `uv.lock`, the version set is the one on the line directly above `source = { editable = "." }` or `{ virtual = "." }`, the project's own entry. It is still a `sed` rule with no tools added. Running `uv lock` on the runner was rejected: it would bring uv and network resolution into every caller's roll.
+
 ## ADR-004: Dependency entries are generated at the roll, from the commits
 
 Date: 2026-12-10. Status: accepted.

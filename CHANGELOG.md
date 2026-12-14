@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-14
+
+### Added
+- `version-files` can list a `uv.lock`. A uv project's lockfile records the project's own version, and a release that set only `pyproject.toml` left it behind. Every local `uv run` then rewrote the lockfile, and `uv lock --check` failed. A uv.lock can't be listed with the usual rule, because its first `version` line is the lockfile's format (`version = 1`), so for a file named `uv.lock` the roll sets the version of the package whose source is the project itself (`source = { editable = "." }` or `virtual`). Still `sed` only, with no uv on the runner. List it beside its `pyproject.toml`, for example `version-files: pyproject.toml uv.lock`.
+
 ## [2.2.1] - 2026-12-14
 
 ### Fixed
