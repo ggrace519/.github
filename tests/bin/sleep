@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Test double for sleep: counts the pauses in $REMOTE/slept instead of waiting.
+n=$(cat "$REMOTE/slept" 2> /dev/null || echo 0)
+echo $((n + 1)) > "$REMOTE/slept"

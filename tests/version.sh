@@ -65,7 +65,10 @@ release_check() {
   eq "$1: release.yml dry-run accepts it" "$?" 0
   git -C "$W" switch -q develop
 }
-today=$(date -u +%F)
+# A fixed day, for the scripts too: a run that crosses midnight must not change the expected heading.
+export today=2020-02-02
+date() { echo "$today"; }
+export -f date
 RELEASED='# Changelog
 
 ## [Unreleased]
@@ -155,6 +158,14 @@ echo "a branch that cannot be read is not taken for a missing one"; mkrepo v1.1.
 new_changelog "$(unrel $'### Fixed\n- a fix')"; roll; merge_roll; roll STUB_REF_502="$ROLL"; eq rc "$rc" 1
 if grep -q "::error::Could not read the branch $ROLL" "$R/log"; then ok "fails loudly"; else no "error: $(cat "$R/log")"; fi
 if has_ref "$ROLL"; then ok "branch kept"; else no "branch kept"; fi
+
+echo "a branch write that gets an empty answer is retried once"; mkrepo v1.1.0
+new_changelog "$(unrel $'### Fixed\n- a fix')"; roll STUB_WRITE_EMPTY=1; eq rc "$rc" 0; eq pull-request "$out_pr" 1
+eq "one pause" "$(cat "$REMOTE/slept" 2> /dev/null)" 1
+
+echo "a branch write that fails twice stops with what failed"; mkrepo v1.1.0
+new_changelog "$(unrel $'### Fixed\n- a fix')"; roll STUB_WRITE_EMPTY=2; eq rc "$rc" 1
+if grep -q "::error::Creating $ROLL-staging failed: unexpected end of JSON input" "$R/log"; then ok "fails loudly"; else no "error: $(cat "$R/log")"; fi
 
 echo "develop moving during the run leaves the pull request alone"; mkrepo v1.1.0
 new_changelog "$(unrel $'### Fixed\n- a fix')"; roll STUB_MOVE=1; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false

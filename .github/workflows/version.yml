@@ -199,13 +199,19 @@ jobs:
             [[ $err == *"HTTP 404"* ]] && return 1
             fail "Could not read the branch $1: $err"
           }
+          # ref_write <what> <gh api args>: a branch write; one retry after a 5xx or an empty answer.
+          ref_write() {
+            local what=$1 err
+            shift
+            err=$(gh api "$@" 2>&1 > /dev/null) && return 0
+            [[ $err == *"HTTP 5"* || $err == *"end of JSON input"* ]] && sleep 5 && err=$(gh api "$@" 2>&1 > /dev/null) && return 0
+            fail "$what failed: $err"
+          }
+          drop() { ref_write "Deleting $1" --method DELETE "repos/$repo/git/refs/heads/$1"; }
           # Point branch $1 at commit $2, creating it when needed.
           point() {
-            if ref_exists "$1"; then
-              gh api --method PATCH "repos/$repo/git/refs/heads/$1" -f sha="$2" -F force=true > /dev/null
-            else
-              gh api --method POST "repos/$repo/git/refs" -f ref="refs/heads/$1" -f sha="$2" > /dev/null
-            fi
+            if ref_exists "$1"; then ref_write "Updating $1" --method PATCH "repos/$repo/git/refs/heads/$1" -f sha="$2" -F force=true
+            else ref_write "Creating $1" --method POST "repos/$repo/git/refs" -f ref="refs/heads/$1" -f sha="$2"; fi
           }
           # find_pr <base> <head> [jq condition]
           find_pr() {
@@ -231,10 +237,7 @@ jobs:
               [ -z "$pr" ] || close_pr "$pr" "$TARGET_BRANCH has no changelog entries to release, so this promotion pull request is closed. A new one is opened when there is a version to release."
             fi
             for b in "$roll_branch" "$staging"; do
-              if ref_exists "$b"; then
-                gh api --method DELETE "repos/$repo/git/refs/heads/$b" > /dev/null
-                echo "Deleted $b."
-              fi
+              ! ref_exists "$b" || { drop "$b"; echo "Deleted $b."; }
             done
             finish "$1" "" "${2:-false}"
           }
@@ -545,12 +548,9 @@ jobs:
           [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "Unexpected answer to the roll-up commit: $commit"
           # expectedHeadOid guards the staging branch only; check $TARGET_BRANCH again.
           head=$(branch_head) || fail "Could not read the head of $TARGET_BRANCH."
-          if [ "$head" != "$sha" ]; then
-            gh api --method DELETE "repos/$repo/git/refs/heads/$staging" > /dev/null
-            not_head
-          fi
+          [ "$head" = "$sha" ] || { drop "$staging"; not_head; }
           point "$roll_branch" "$commit"
-          gh api --method DELETE "repos/$repo/git/refs/heads/$staging" > /dev/null
+          drop "$staging"
 
           pr_body=$(mktemp)
           {
