@@ -159,6 +159,14 @@ new_changelog "$(unrel $'### Fixed\n- a fix')"; roll; merge_roll; roll STUB_REF_
 if grep -q "::error::Could not read the branch $ROLL" "$R/log"; then ok "fails loudly"; else no "error: $(cat "$R/log")"; fi
 if has_ref "$ROLL"; then ok "branch kept"; else no "branch kept"; fi
 
+echo "a branch write that gets an empty answer is retried once"; mkrepo v1.1.0
+new_changelog "$(unrel $'### Fixed\n- a fix')"; roll STUB_WRITE_EMPTY=1; eq rc "$rc" 0; eq pull-request "$out_pr" 1
+eq "one pause" "$(cat "$REMOTE/slept" 2> /dev/null)" 1
+
+echo "a branch write that fails twice stops with what failed"; mkrepo v1.1.0
+new_changelog "$(unrel $'### Fixed\n- a fix')"; roll STUB_WRITE_EMPTY=2; eq rc "$rc" 1
+if grep -q "::error::Creating $ROLL-staging failed: unexpected end of JSON input" "$R/log"; then ok "fails loudly"; else no "error: $(cat "$R/log")"; fi
+
 echo "develop moving during the run leaves the pull request alone"; mkrepo v1.1.0
 new_changelog "$(unrel $'### Fixed\n- a fix')"; roll STUB_MOVE=1; eq rc "$rc" 0; eq pull-request "$out_pr" ""; eq promote "$out_promote" false
 if has_ref "$ROLL" || has_ref "$ROLL-staging" || [ "$(pr length)" != 0 ]; then no "nothing written"; else ok "nothing written"; fi
