@@ -39,7 +39,7 @@ new_changelog() { printf '%s\n' "$1" > "$W/CHANGELOG.md"; git -C "$W" commit -qa
 roll() {
   local o s; o=$(mktemp); s=$(mktemp)
   ( cd "$W" && env GITHUB_OUTPUT="$o" GITHUB_STEP_SUMMARY="$s" GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md \
-      PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= DEPENDENCY_IGNORE= \
+      PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= DEPENDENCY_IGNORE= DEPENDENCY_AUTHORS= \
       "$@" bash "$S/version.sh" ) > "$R/log" 2>&1
   rc=$?
   out_version=$(sed -n 's/^version=//p' "$o"); out_sha=$(sed -n 's/^sha=//p' "$o"); out_pr=$(sed -n 's/^pull-request=//p' "$o"); out_promote=$(sed -n 's/^promote=//p' "$o")
@@ -271,7 +271,7 @@ if grep -q '::error::Could not read the head of develop' "$R/log"; then ok "fail
 
 echo "ref that is not on the branch"; mkrepo v1.1.0; new_changelog "$(unrel $'### Added\n- x')"
 git -C "$W" switch -qc side; git -C "$W" commit -q --allow-empty -m side
-( cd "$W" && env GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= DEPENDENCY_IGNORE= bash "$S/version.sh" ) > "$R/log" 2>&1
+( cd "$W" && env GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY=o/r CHANGELOG=CHANGELOG.md PREFIX=v TARGET_BRANCH=develop BASE_BRANCH=main BUMP=auto DRY_RUN=false TOKEN_SOURCE=GITHUB_TOKEN VERSION_FILES= DEPENDENCY_IGNORE= DEPENDENCY_AUTHORS= bash "$S/version.sh" ) > "$R/log" 2>&1
 eq rc "$?" 1
 if grep -q '::error::.*is not on develop' "$R/log"; then ok "error names the branch"; else no "error: $(cat "$R/log")"; fi
 
@@ -438,6 +438,26 @@ roll DEPENDENCY_IGNORE='uv.lock tests/app'; eq "an update that touches another f
 - Bump both from 1 to 2 ($H)"
 roll DEPENDENCY_IGNORE=../x; eq "bad path fails" "$rc" 1
 if grep -q '::error::dependency-ignore has a path' "$R/log"; then ok "error names the input"; else no "error: $(cat "$R/log")"; fi
+
+echo "commits by dependency-authors are dependency updates and keep their scope"; mkrepo v1.1.0
+DEPLOY='deploy-app[bot]'
+commit 'chore(web): pin 1.2.0' stacks/web.yml "$DEPLOY"; a=$H
+commit 'Pin worker 3.0.0' stacks/worker.yml "$DEPLOY"; b=$H
+commit 'chore(deps): bump x from 1 to 2' package.json "$DEPLOY"; c=$H
+commit 'chore(web): pin 9.9.9' stacks/web.yml 'deploy-app'
+commit 'chore(web): pin 8.8.8' stacks/web.yml
+commit 'chore(ui): bump y from 1 to 2' package.json "$BOT"; d=$H
+commit 'chore(ci): pin 4.0.0' .github/workflows/ci.yml "$DEPLOY"
+roll DRY_RUN=true
+case $summary in *"pin 1.2.0"*) no "not listed without the input";; *"Bump x"*) ok "not listed without the input";; *) no "not listed without the input";; esac
+roll DEPENDENCY_AUTHORS=$'other[bot]\n'"$DEPLOY"; eq rc "$rc" 0; eq version "$out_version" 1.1.1; eq pull-request "$out_pr" 1
+eq section "$(section 1.1.1)" "### Dependencies
+- \`web\`: pin 1.2.0 ($a)
+- Pin worker 3.0.0 ($b)
+- Bump x from 1 to 2 ($c)
+- Bump y from 1 to 2 ($d)"
+release_check dependency-authors
+merge_roll; roll DEPENDENCY_AUTHORS="$DEPLOY"; eq "merged roll-up promotes" "$out_promote" true
 
 echo "a repository with no version yet gets no dependency entries"; RELEASED_SAVE=$RELEASED
 RELEASED=$'# Changelog\n\n## [Unreleased]'; mkrepo; commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"
