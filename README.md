@@ -72,6 +72,8 @@ Dependency updates need no changelog entry. `version` finds the commits since th
 
 `dependency-ignore` names more paths to treat like `.github/`, separated by spaces or newlines; a directory covers everything in it. An update that touches nothing else is not listed and starts no release, and one that also touches another file is. Use it for a lockfile that the release does not contain: a library on PyPI or npm, whose users resolve their own versions (`dependency-ignore: uv.lock`), or a lockfile of test fixtures. Do not list a lockfile that the release is built from, such as that of a container image or a deployed app, because its updates change what runs.
 
+`dependency-authors` names more commit authors whose commits are dependency updates whatever their subject, separated by spaces or newlines. Use it when a bot other than Dependabot commits version bumps, such as a deploy app that pins the image tags of a deployment repository (`dependency-authors: my-deploy-app[bot]`). The name is the commit's author name, so a GitHub App's ends in `[bot]`; a name that contains a space cannot be listed. These entries keep the commit's scope, which usually says what was updated: `chore(web): pin 1.2.0` becomes `` `web`: pin 1.2.0 ``. Every such commit is listed, so two pins of the same image in one release are two entries.
+
 To add it, replace the `jobs:` block of the `promote` caller above with this one and change the caller's permissions to `contents: write` and `pull-requests: write`:
 
 ```yaml
@@ -94,6 +96,7 @@ jobs:
       # changelog: CHANGELOG.md
       # version-files: pyproject.toml package.json   # set to the rolled version in the same commit
       # dependency-ignore: uv.lock   # only when the released package does not contain it
+      # dependency-authors: my-deploy-app[bot]   # a bot, besides Dependabot, that commits version bumps
       # tag-prefix: v
       # runs-on: '["self-hosted","linux"]'
     secrets:
@@ -113,7 +116,7 @@ jobs:
       app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ```
 
-Inputs: `ref`, `branch`, `base`, `changelog`, `version-files`, `dependency-ignore`, `tag-prefix`, `bump`, `dry-run`, `runs-on`, `app-client-id`; secret `app-private-key`. Outputs: `version`, `sha` (`ref`, the commit the run looked at), `pull-request` (the number of the roll-up pull request the run opened or updated, empty when there was nothing to roll) and `promote` (`'true'` when nothing is left to roll, the top version section is rolled but not yet released, and `ref` is still the head of `develop`). Run `promote` only when `promote` is `'true'`. While a roll-up pull request is open it would promote a `develop` whose `[Unreleased]` is not rolled yet, and the `release` check on the promotion pull request would fail; for a commit `develop` has moved past, the run for the newer commit decides.
+Inputs: `ref`, `branch`, `base`, `changelog`, `version-files`, `dependency-ignore`, `dependency-authors`, `tag-prefix`, `bump`, `dry-run`, `runs-on`, `app-client-id`; secret `app-private-key`. Outputs: `version`, `sha` (`ref`, the commit the run looked at), `pull-request` (the number of the roll-up pull request the run opened or updated, empty when there was nothing to roll) and `promote` (`'true'` when nothing is left to roll, the top version section is rolled but not yet released, and `ref` is still the head of `develop`). Run `promote` only when `promote` is `'true'`. While a roll-up pull request is open it would promote a `develop` whose `[Unreleased]` is not rolled yet, and the `release` check on the promotion pull request would fail; for a commit `develop` has moved past, the run for the newer commit decides.
 
 Every caller grants the `version` job `pull-requests: write`, a `dry-run` one included: the workflow declares it, and a called workflow cannot get more than its caller grants.
 

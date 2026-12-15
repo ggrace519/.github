@@ -109,3 +109,24 @@ A lockfile-only update changes what a container image or a deployed app runs, bu
 ### Consequences
 
 A caller that lists a lockfile its build does install from no longer releases those updates on their own. They ride along, unlisted, with the next release.
+
+## ADR-006: A caller names the other bots whose commits are dependency updates
+
+Date: 2026-12-15. Status: accepted. Extends ADR-004.
+
+### Context
+
+ADR-004 recognizes a dependency update by Dependabot's name or a `deps` scope. A deployment repository can also get its updates from a deploy app that pins a newly published image, with a subject such as `chore(web): pin 1.2.0`. Neither rule matches it, so a `develop` that gained only pins had nothing to roll and was never promoted.
+
+### Decision
+
+- `version` takes a `dependency-authors` list of commit author names, empty by default. A commit by one of them is a dependency update whatever its subject, and the other rules of ADR-004 and ADR-005 apply to it.
+- The match is on the author, not on a `pin` subject: a person's `pin` commit may need a written entry, and a subject rule would change the releases of every caller.
+- The entry keeps the commit's scope, because in these commits it names what was updated. Dependabot's entries are unchanged.
+- Having the deploy bot write a changelog entry was rejected for the reason in ADR-004: parallel pull requests would conflict on the same lines.
+
+### Consequences
+
+- Every pin is listed, also when a later one in the same release replaces it.
+- A pin whose change is also described by hand in a separate commit appears twice.
+- Any commit of a listed author counts, so list only bots that do nothing but update versions.
