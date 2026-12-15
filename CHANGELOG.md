@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-15
+
 ### Added
 - `version` takes a `dependency-authors` input: names of commit authors, besides Dependabot, whose commits are dependency updates. In a repository where a deploy bot pins image tags (`chore(web): pin 1.2.0`), those commits have no changelog entry and no `deps` scope, so merging only pins started no release and they never reached `main`. List the bot (`dependency-authors: my-deploy-app[bot]`) and its commits are rolled under `### Dependencies` with their scope kept. Leaving the input out changes nothing.
 
