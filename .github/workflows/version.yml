@@ -1,7 +1,6 @@
 name: version
 
-# Reusable changelog roll-up, as a pull request into the integration branch.
-# See the README ("version", "Release app") and ADR-001..004.
+# Reusable changelog roll-up, as a pull request. See the README ("version", "Release app") and ADR-001..006.
 
 on:
   workflow_call:
@@ -28,6 +27,10 @@ on:
         default: ""
       dependency-ignore:
         description: Paths that start no release when a dependency update touches nothing else, separated by spaces or newlines.
+        type: string
+        default: ""
+      dependency-authors:
+        description: Commit author names, besides Dependabot's, whose commits are dependency updates, separated by spaces or newlines.
         type: string
         default: ""
       tag-prefix:
@@ -105,6 +108,7 @@ jobs:
           CHANGELOG: ${{ inputs.changelog }}
           VERSION_FILES: ${{ inputs.version-files }}
           DEPENDENCY_IGNORE: ${{ inputs.dependency-ignore }}
+          DEPENDENCY_AUTHORS: ${{ inputs.dependency-authors }}
           PREFIX: ${{ inputs.tag-prefix }}
           TARGET_BRANCH: ${{ inputs.branch }}
           BASE_BRANCH: ${{ inputs.base }}
@@ -117,10 +121,7 @@ jobs:
 
           sha=$(git rev-parse HEAD)
           [ -f "$CHANGELOG" ] || fail "$CHANGELOG not found."
-          case $BUMP in
-            auto|patch|minor|major) ;;
-            *) fail "bump must be auto, patch, minor or major, not \"$BUMP\"." ;;
-          esac
+          [[ $BUMP =~ ^(auto|patch|minor|major)$ ]] || fail "bump must be auto, patch, minor or major, not \"$BUMP\"."
 
           semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
           linkdef='^\[[^]]+\]:\ '
@@ -165,12 +166,7 @@ jobs:
 
           # finish <version> [<pull request>] [promote]
           finish() {
-            {
-              echo "version=$1"
-              echo "sha=$sha"
-              echo "pull-request=${2:-}"
-              echo "promote=${3:-false}"
-            } >> "$GITHUB_OUTPUT"
+            printf '%s\n' "version=$1" "sha=$sha" "pull-request=${2:-}" "promote=${3:-false}" >> "$GITHUB_OUTPUT"
             exit 0
           }
 
@@ -357,12 +353,16 @@ jobs:
             shipped=$(git rev-parse -q --verify "origin/$BASE_BRANCH" || true)
             since=$(git log -1 --format=%H -S"## [$top_version]" -- "$CHANGELOG")
             while IFS=$'\t' read -r c author subject; do
-              [[ $author == 'dependabot[bot]' || $subject =~ ^[a-z]+\(deps(-[a-z]+)?\)!?:\  ]] || continue
+              [[ " dependabot[bot] ${DEPENDENCY_AUTHORS//$'\n'/ } " == *" $author "* || $subject =~ ^[a-z]+\(deps(-[a-z]+)?\)!?:\  ]] || continue
               if grep -qF -- "(${c:0:7})" "$CHANGELOG"; then continue; fi
               [ -z "$(git diff-tree --no-commit-id --name-only -r "$c" -- "$CHANGELOG")" ] || continue
               files=$(git diff-tree --no-commit-id --name-only -r "$c" -- . "${ignored[@]/#/:(exclude)}") || fail "dependency-ignore has a path git does not accept: $DEPENDENCY_IGNORE"
               [ -n "$files" ] || continue
-              if [[ $subject =~ ^[a-z]+(\([^\)]*\))?!?:\ +(.*)$ ]]; then subject=${BASH_REMATCH[2]}; fi
+              if [[ $subject =~ ^[a-z]+(\(([^\)]*)\))?!?:\ +(.*)$ ]]; then
+                subject=${BASH_REMATCH[3]} scope=${BASH_REMATCH[2]}
+                # Another author's scope names what was updated, so it is kept.
+                [[ $author == 'dependabot[bot]' || -z $scope || $scope == deps* ]] || subject="\`$scope\`: $subject"
+              fi
               # Dependabot may leave the versions to the body; a group of several has no single one.
               if [[ $subject != *" from "* ]]; then v=$(git log -1 --format=%b "$c" | sed -nE 's/^(Bumps|Updates) .*( from [^ ]+ to [^ ]*[^ .])\.?$/\2/p' | sort -u); [[ $v == *$'\n'* ]] || subject+=$v; fi
               # In backticks, so that the name of a scoped package mentions nobody.
