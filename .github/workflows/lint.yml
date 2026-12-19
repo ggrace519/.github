@@ -24,5 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Workflow script tests
         run: bash tests/version.sh
+      - name: Release and promote script tests
+        run: bash tests/release.sh
       - name: Workflow size ratchet
         run: bash tests/size.sh

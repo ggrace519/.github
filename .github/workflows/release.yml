@@ -245,6 +245,20 @@ jobs:
           [ "$prerelease" = true ] && args+=(--prerelease)
           # gh creates the tag at --target when it does not exist yet.
           url=$(gh release create "$tag" "${args[@]}")
+          # GitHub ignores --target when the tag exists, so a tag pushed since the fetch above
+          # would put the release on a commit that was never merged. Read the tag back.
+          named=""
+          for _ in 1 2 3; do
+            named=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1) || true
+            [ -z "$named" ] || break
+            sleep 2
+          done
+          [ -n "$named" ] || fail "Created the release $tag, but could not read its tag back to check the commit. Check that $tag names ${sha:0:7}: $url"
+          if [ "$named" != "$sha" ]; then
+            gone="The release was deleted again"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes || gone="Deleting the release failed too, so delete it by hand"
+            fail "Someone else created the tag $tag at ${named:0:7} during this run, not at ${sha:0:7}. $gone. Find out who pushed the tag, delete it and re-run."
+          fi
           echo "released=true" >> "$GITHUB_OUTPUT"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Released $tag at ${sha:0:7}: $url"

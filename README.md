@@ -158,6 +158,7 @@ It enforces, and fails with an `::error::` that names the fix:
 - The top section is a semantic version with a date and at least one entry.
 - That version is newer than the latest existing tag.
 - If its tag already exists it points at this commit (a re-run, which is a no-op). Otherwise `main` moved without a new version.
+- The tag names this commit after the release is created. If someone else pushed the tag elsewhere during the run, the release is deleted again, the tag is left for you to look into, and `released` is not set, so a chained build does not start.
 
 Add this caller to a repository as `.github/workflows/release.yml`:
 

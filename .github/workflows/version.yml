@@ -363,6 +363,7 @@ jobs:
                 # Another author's scope names what was updated, so it is kept.
                 [[ $author == 'dependabot[bot]' || -z $scope || $scope == deps* ]] || subject="\`$scope\`: $subject"
               fi
+              [ "${#subject}" -le 250 ] || subject="${subject:0:250}…"
               # Dependabot may leave the versions to the body; a group of several has no single one.
               if [[ $subject != *" from "* ]]; then v=$(git log -1 --format=%b "$c" | sed -nE 's/^(Bumps|Updates) .*( from [^ ]+ to [^ ]*[^ .])\.?$/\2/p' | sort -u); [[ $v == *$'\n'* ]] || subject+=$v; fi
               # In backticks, so that the name of a scoped package mentions nobody.
@@ -525,8 +526,7 @@ jobs:
           # shellcheck disable=SC2016
           query='mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }'
           point "$staging" "$sha"
-          out=$(mktemp)
-          err=$(mktemp)
+          out=$(mktemp) err=$(mktemp)
           if ! jq -n \
             --arg query "$query" \
             --arg repo "$repo" \
@@ -560,7 +560,7 @@ jobs:
             echo
             echo "## $PREFIX$version"
             echo
-            cat "$section"
+            awk '(n += length($0) + 1) > 60000 { print "\nThe rest is in the changelog of this pull request."; exit } { print }' "$section" # GitHub allows 65536
             echo
             echo "Maintained by the shared \`version\` workflow. Every run on \`$TARGET_BRANCH\` rebuilds \`$roll_branch\` as its head plus this one commit, so do not push to it and put notes in a comment."
           } > "$pr_body"

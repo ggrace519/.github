@@ -8,7 +8,27 @@
 #   STUB_MOVE=1      the target branch gains a commit right after the roll-up commit
 #   STUB_REF_502=b   reading branch b fails with a server error
 #   STUB_WRITE_EMPTY=n  the first n branch writes get an empty answer, which gh cannot parse
+# For release.yml and promote.yml it also answers the `release` and `pr` commands they use.
+#   STUB_TAG_RACE=sha  someone pushes the tag at this commit just before the release is created
+#   STUB_TAG_LOST=1    the release is created but its tag cannot be read
 set -euo pipefail
+case "${1:-} ${2:-}" in
+  "release create")
+    tag=$3 target=""
+    while [ $# -gt 0 ]; do [ "$1" != --target ] || target=$2; shift; done
+    [ -z "${STUB_TAG_RACE:-}" ] || git -C "$REMOTE" update-ref "refs/tags/$tag" "$STUB_TAG_RACE"
+    # GitHub uses --target only when the tag does not exist.
+    if [ -z "${STUB_TAG_LOST:-}" ] && ! git -C "$REMOTE" rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+      git -C "$REMOTE" update-ref "refs/tags/$tag" "$target"
+    fi
+    echo "$tag" > "$REMOTE/release"; echo "https://example.com/releases/$tag"; exit ;;
+  "release delete") [ "$(cat "$REMOTE/release")" = "$3" ]; rm "$REMOTE/release"; exit ;;
+  "pr list") exit ;;
+  "pr create")
+    while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" "$REMOTE/promotion"; shift; done
+    [ "$(wc -m < "$REMOTE/promotion")" -le 65536 ] || { echo "gh: body is too long (maximum is 65536 characters)" >&2; exit 1; }
+    echo "https://example.com/pull/1"; exit ;;
+esac
 [ "${1:-}" = api ] || { echo "gh stub: unexpected call: $*" >&2; exit 64; }
 shift
 method=GET
@@ -30,6 +50,7 @@ while [ $# -gt 0 ]; do
 done
 req='{}'
 if [ "$input" = true ]; then req=$(cat); fi
+if [ "$(jq '.body // "" | length' <<< "$req")" -gt 65536 ]; then echo "gh: body is too long (maximum is 65536 characters) (HTTP 422)" >&2; exit 1; fi
 prs="$REMOTE/prs.json"
 [ -f "$prs" ] || echo '[]' > "$prs"
 save() { local t; t=$(mktemp); cat > "$t"; mv "$t" "$prs"; }
