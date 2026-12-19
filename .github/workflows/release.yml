@@ -32,8 +32,7 @@ on:
         description: >-
           Also move the major tag (v1 for 1.x.y) to this release. Skipped for
           pre-releases. A tag ruleset that blocks updates refuses this for
-          GITHUB_TOKEN; exclude the major tag from the ruleset or pass a
-          `token` secret that may bypass it.
+          GITHUB_TOKEN; exclude the major tag from the ruleset (README, "release").
         type: boolean
         default: false
       dry-run:
@@ -50,7 +49,7 @@ on:
       token:
         description: >-
           Token used instead of GITHUB_TOKEN to create the tag and release, so
-          that tag-triggered workflows start, or to bypass a tag ruleset.
+          that tag-triggered workflows start. The README says who can read it.
         required: false
     outputs:
       version:
@@ -192,12 +191,12 @@ jobs:
             if [ -z "$current" ]; then
               out=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
                 -f ref="refs/tags/$major_ref" -f sha="$sha" 2>&1) \
-                || { echo "$out" >&2; fail "Creating $major_ref was refused. A tag ruleset that blocks creation applies to GITHUB_TOKEN too: exclude the major tag from the ruleset, or pass a \`token\` that may bypass it."; }
+                || { echo "$out" >&2; fail "Creating $major_ref was refused. A tag ruleset that blocks creation applies to GITHUB_TOKEN too: exclude the major tag from the ruleset; the README section on release has the command."; }
               echo "Created $major_ref at ${sha:0:7}."
             else
               out=$(gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$major_ref" \
                 -f sha="$sha" -F force=true 2>&1) \
-                || { echo "$out" >&2; fail "Moving $major_ref was refused. A tag ruleset that blocks updates applies to GITHUB_TOKEN too: exclude the major tag from the ruleset, or pass a \`token\` that may bypass it."; }
+                || { echo "$out" >&2; fail "Moving $major_ref was refused. A tag ruleset that blocks updates applies to GITHUB_TOKEN too: exclude the major tag from the ruleset; the README section on release has the command."; }
               echo "Moved $major_ref from ${current:0:7} to ${sha:0:7}."
             fi
           }

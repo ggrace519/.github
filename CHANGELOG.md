@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+- The README no longer suggests passing an admin's access token to `release` to get past a tag ruleset. Anyone who can push a branch to the repository could read that token and move or delete its protected release tags. Exclude the major tag from the ruleset instead, as the README describes. The error messages of `release` no longer suggest it either. A caller that passes an admin's token for this should remove the secret and revoke the token.
+- The README now says who can use the release app's private key: anyone who can push a branch to a repository that holds it, on every repository where the app is installed. It asks for only Contents and Pull requests access, installation on the calling repositories only, and separate apps for repositories with different writers. Check that an existing app has no further permissions, Workflows write above all.
+
 ## [2.4.0] - 2026-12-15
 
 ### Added
