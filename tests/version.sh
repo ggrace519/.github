@@ -459,6 +459,12 @@ eq section "$(section 1.1.1)" "### Dependencies
 release_check dependency-authors
 merge_roll; roll DEPENDENCY_AUTHORS="$DEPLOY"; eq "merged roll-up promotes" "$out_promote" true
 
+echo "a huge dependency subject is shortened and the pull request opens"; long=$(printf 'x%.0s' {1..70000}); mkrepo v1.1.0
+git -C "$W" commit -q --allow-empty -m base; echo 1 > "$W/p.lock"; git -C "$W" add -A; git -C "$W" commit -qF - <<< "chore(deps): $long"; git -C "$W" push -q origin develop
+roll; eq rc "$rc" 0; eq pull-request "$out_pr" 1; eq "entry length" "$(section 1.1.1 | grep -c '^- Xx\{249\}… ([0-9a-f]\{7\})$')" 1
+echo "a long changelog is cut in the pull request, not in the commit"; mkrepo v1.1.0
+new_changelog "$(unrel "### Fixed"$'\n'"$(printf -- '- a fix that takes a whole line of the changelog %s\n' {1..2000})")"; roll; eq rc "$rc" 0; eq pull-request "$out_pr" 1
+eq "commit has all" "$(cl | grep -c '^- a fix that')" 2000; eq "body says so" "$(pr '.[0].body' | grep -c '^The rest is in the changelog')" 1
 echo "a repository with no version yet gets no dependency entries"; RELEASED_SAVE=$RELEASED
 RELEASED=$'# Changelog\n\n## [Unreleased]'; mkrepo; commit 'chore(deps): bump x from 1 to 2' package.json "$BOT"
 roll; eq rc "$rc" 0; eq pull-request "$out_pr" ""; RELEASED=$RELEASED_SAVE

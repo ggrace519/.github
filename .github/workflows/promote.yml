@@ -124,6 +124,8 @@ jobs:
             while IFS= read -r line; do
               count=$((count + 1))
               if [ "$count" -le "$limit" ]; then
+                # GitHub refuses a body of more than 65536 characters. Keep the hash at the end.
+                [ "${#line}" -le 300 ] || line="${line:0:300}… (${line##*\(}"
                 printf '%s\n' "$line"
               fi
             done < <(git log --reverse --pretty=tformat:'- %s (%h)' "origin/$BASE"..HEAD)
@@ -135,7 +137,7 @@ jobs:
             echo "## Files"
             echo
             echo '```'
-            git diff --stat "origin/$BASE"...HEAD
+            git diff --stat --stat-count=300 "origin/$BASE"...HEAD
             echo '```'
             echo
             echo "Maintained by the shared \`ggrace519/.github\` promote workflow. A later push to \`develop\` updates this description; notes left in the description are replaced, so put them in a comment."
