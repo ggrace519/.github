@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-19
+
+### Security
+- The README no longer suggests passing an admin's access token to `release` to get past a tag ruleset. Anyone who can push a branch to the repository could read that token and move or delete its protected release tags. Exclude the major tag from the ruleset instead, as the README describes. The error messages of `release` no longer suggest it either. A caller that passes an admin's token for this should remove the secret and revoke the token.
+- The README now says who can use the release app's private key: anyone who can push a branch to a repository that holds it, on every repository where the app is installed. It asks for only Contents and Pull requests access, installation on the calling repositories only, and separate apps for repositories with different writers. Check that an existing app has no further permissions, Workflows write above all.
+- `release` checks that the new tag names the released commit. GitHub keeps a tag that already exists, so a tag that someone pushed during the run put the release, and any build chained on it, on that person's commit instead of the one merged to `main`. The run now deletes such a release and fails.
+
+### Fixed
+- `version` and `promote` no longer fail on very long text. GitHub refuses a pull request description of more than 65536 characters, so one huge commit subject or a very long changelog section blocked every release after it. Subjects are now shortened in generated entries and in the promotion pull request, which also lists at most 300 files, and the roll-up pull request shows the first 60000 characters of a section. The changelog itself is always complete.
+
 ## [2.4.0] - 2026-12-15
 
 ### Added
