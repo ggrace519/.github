@@ -141,9 +141,11 @@ Notes:
 
 `version` and `promote` open their pull requests with `GITHUB_TOKEN` unless they are given a GitHub App. GitHub holds the CI run on a pull request that `github-actions[bot]` opened until someone clicks "Approve and run"; a pull request opened as an app runs its checks on its own. To use one:
 
-1. Create a GitHub App under the account's Developer settings → GitHub Apps. It needs no webhook and no callback URL. Repository permissions: Contents read and write, Pull requests read and write (Metadata read is added on its own). Generate a private key.
-2. Install it on every repository that calls these workflows.
-3. In each of those repositories, add the app's client ID as the variable `RELEASE_APP_CLIENT_ID` and the whole `.pem` file as the secret `RELEASE_APP_PRIVATE_KEY`, then delete the downloaded key file. For example: `gh variable set RELEASE_APP_CLIENT_ID --body <client-id>` and `gh secret set RELEASE_APP_PRIVATE_KEY < app.pem`.
+1. Create a GitHub App under the account's Developer settings → GitHub Apps. It needs no webhook and no callback URL. Repository permissions: Contents read and write, Pull requests read and write (Metadata read is added on its own). Grant nothing more: a key with Workflows write can add a workflow that reads a repository's other secrets or runs on its self-hosted runners. Generate a private key.
+2. Install it only on the repositories that call these workflows, not on all repositories.
+3. In each of those repositories, add the app's client ID as the variable `RELEASE_APP_CLIENT_ID` and the whole `.pem` file as the secret `RELEASE_APP_PRIVATE_KEY`, then delete the downloaded key file. For example: `gh variable set RELEASE_APP_CLIENT_ID --body <client-id>` and `gh secret set RELEASE_APP_PRIVATE_KEY < app.pem`. In an organization, one organization secret limited to those repositories (`--org ORG --repos a,b`) does the same.
+
+The key is worth more than the tokens made from it. Each token is limited to the repository of its run, but the key can make one for every repository where the app is installed, and anyone who can push a branch to a repository that holds the key can read it with a workflow of their own. So write access to one of these repositories is in effect write access to all of them. Share one app only between repositories that have the same writers, and use a separate app and key for the others. If the key may have leaked, delete it in the app's settings and generate a new one.
 
 While the variable is empty the workflows use `GITHUB_TOKEN`. Once it is set, a token that cannot be minted, for example because the app is not installed on the repository, fails the run instead of falling back. The run summary of `version` names the token it used.
 
@@ -181,21 +183,21 @@ jobs:
       # tag-prefix: v
       # runs-on: '["self-hosted","linux"]'   # label or JSON array; defaults to ubuntu-latest
     # secrets:
-    #   token: ${{ secrets.RELEASE_TOKEN }}  # only to start tag-triggered workflows or bypass a tag ruleset
+    #   token: ${{ secrets.RELEASE_TOKEN }}  # only to start tag-triggered workflows; see the notes
 ```
 
 Inputs: `ref` (commit to release, default the triggering commit), `changelog`, `tag-prefix`, `major-tag`, `dry-run`, `runs-on`. Outputs: `version`, `tag`, `released` (`'true'` when this run created the release) and `url`.
 
 Notes:
 - A `1.2.0-rc.1` section makes a pre-release and does not move the major tag.
-- Tags and releases created with `GITHUB_TOKEN` start no other workflow. A build that runs `on: push: tags` will not fire. Either chain the build in the same workflow (`needs: release`, `if: needs.release.outputs.released == 'true'`, tag in `needs.release.outputs.tag`) or pass a `token` secret (a fine-grained PAT with contents: write).
+- Tags and releases created with `GITHUB_TOKEN` start no other workflow. A build that runs `on: push: tags` will not fire. Either chain the build in the same workflow (`needs: release`, `if: needs.release.outputs.released == 'true'`, tag in `needs.release.outputs.tag`) or pass a `token` secret: a fine-grained PAT with contents: write, limited to this one repository and with an expiry date. Anyone who can push a branch to the repository can read that secret and act as the PAT's owner there, so prefer the chained build.
 - `major-tag` moves an existing `vX` tag. A tag ruleset that blocks updates, like this repository's `protect-release-tags`, refuses that for `GITHUB_TOKEN`, and the run fails after the release was created. A re-run repairs the tag once the ruleset lets the workflow through. On a user-owned repository the `github-actions` app cannot be a bypass actor (the API answers "Actor GitHub Actions integration must be part of the ruleset source or owner organization"), so exclude the major tag from the ruleset instead. Release tags `vX.Y.Z` stay protected:
   ```sh
   id=$(gh api repos/OWNER/REPO/rulesets --jq '.[] | select(.name == "protect-release-tags") | .id')
   gh api -X PUT "repos/OWNER/REPO/rulesets/$id" --input - <<< '{"conditions": {"ref_name": {
     "include": ["refs/tags/v*"], "exclude": ["refs/tags/v[0-9]", "refs/tags/v[0-9][0-9]"]}}}'
   ```
-  The alternative is a `token` secret holding a fine-grained PAT (contents: write) of a repository admin, who bypasses the ruleset.
+  Do not pass an admin's PAT as `token` to get past the ruleset: everyone who can push a branch could then read it and move or delete the protected release tags.
 - Adopt it together with a new version. When `main` is already tagged at the changelog's top version, the commit that adds the caller is not the tagged one, so the run fails, dry run included, until the changelog has a new `## [X.Y.Z] - YYYY-MM-DD` section.
 
 ## Versioning
